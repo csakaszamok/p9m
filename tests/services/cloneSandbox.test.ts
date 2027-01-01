@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 import { isHelperCommand, isHelperEnv, isHelperTarget, newMachineIdScript, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain, mountsLeft, diskForCopy, noRoom } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain, mountsLeft, diskForCopy, noRoom, extrasToShow } from '../../scripts/clone-sandbox.mjs'
 import { mountsLeft as restoreMountsLeft } from '../../services/backup/restore'
 import { forCopy, parseState } from '../../services/egress/state'
 
@@ -164,6 +164,29 @@ describe('the outgoing rules of a copy', () => {
   })
   it('none, or damaged: null (the copy keeps those of a new sandbox)', () => {
     for (const t of ['', '{"mode":', 'null', '[]', '{"mode":"open","baseList":true,"entries":[]}', '{"mode":"block","entries":[]}', '{"mode":"block","baseList":true,"entries":{}}']) expect(egressForCopy(t, { mayMonitor: true, newMode: 'block' }), t).toBeNull()
+  })
+})
+
+describe("the passwords the source's template generated, in the copy's panel", () => {
+  const COPY = { source: 'p9m-shop', instance: 'shop', owner: 'a@b.c', extras: { portainer_password: 's3cret', portainer_url: 'http://shop-portainer.old.test' } }
+  const ENV = { HOST_DOMAIN: 'p9m.test', PUBLIC_URL: 'https://p9m.test', OIDC_ADMIN_EMAILS: 'boss@x' }
+  const SHOWN = { portainer_password: 's3cret', portainer_url: 'https://new-portainer.p9m.test' }
+
+  it("for the source's owner, and for an admin, who sees them in the source's too", () => {
+    for (const owner of ['a@b.c', 'admin', 'boss@x']) expect(extrasToShow(COPY, { raw: 'new', owner }, ENV), owner).toEqual({ extras: SHOWN, note: null })
+  })
+  it('not for another user: they still open the source; that is said, without them', () => {
+    const { extras, note } = extrasToShow(COPY, { raw: 'new', owner: 'eve@x' }, ENV)
+    expect(extras).toBeNull()
+    expect(note).toMatch(/a@b\.c.*still open p9m-shop/)
+    expect(note).not.toContain('s3cret')
+    expect(extrasToShow(COPY, { raw: 'new', owner: undefined }, ENV).extras).toBeNull()
+  })
+  it('a source without any: nothing to show, nothing to say', () => {
+    for (const owner of ['a@b.c', 'eve@x']) expect(extrasToShow({ ...COPY, extras: {} }, { raw: 'new', owner }, ENV)).toEqual({ extras: null, note: null })
+  })
+  it('a copy made before it held them, or with something else there: said', () => {
+    for (const extras of [undefined, null, 'x', [], { p: 1 }]) expect(extrasToShow({ ...COPY, extras }, { raw: 'new', owner: 'a@b.c' }, ENV)).toEqual({ extras: null, note: expect.stringMatching(/does not hold/) })
   })
 })
 

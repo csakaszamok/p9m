@@ -878,9 +878,9 @@ describe('as a new sandbox', () => {
     expect(d.resume).not.toHaveBeenCalled()
     expect(resumingOf(NEW)).toBeNull()
   })
-  it('of its directory only the manifest, its outgoing rules and its host folders are read', async () => {
+  it('of its directory only the manifest, its outgoing rules, its host folders and what its template generated are read', async () => {
     await asNew()
-    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'egress.json', 'docker-compose.yml'])
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'egress.json', 'docker-compose.yml', 'extras.json'])
   })
   it("its outgoing rules without what the admin gave: no admin entry, no private open, behind its gateway", async () => {
     d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
@@ -928,14 +928,14 @@ describe('as a new sandbox', () => {
     const ports = [{ port: 8080, name: 'web', type: 'http', access: 'owner' }]
     d.restic.readConfig.mockImplementation(async (_s, file) => file === 'ports.json' ? JSON.stringify(ports) : JSON.stringify(manifest))
     expect(await asNew()).toBe(NEW)
-    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json', 'egress.json', 'docker-compose.yml'])
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json', 'egress.json', 'docker-compose.yml', 'extras.json'])
     expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports.json'), 'utf8'))).toEqual(ports)
     expect(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports', 'p9m.toml'), 'utf8')).toContain(`name = "${NEW.replace(/^p9m-/, '')}-web"`)
   })
   it('its host folders do not come along: which, and where they were, is said with how it went', async () => {
     const mounts = [{ host: '/srv/shared', target: '/mnt/shared', readonly: true }, { host: '/srv/shared/shop', target: '/mnt/workspace', readonly: false }]
     const compose = withMounts('services:\n  sandbox:\n    image: x\n', mounts, { stack: 'p9m', roots: ['/srv/shared'] })
-    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'docker-compose.yml' ? compose : f === 'egress.json' ? null : JSON.stringify(manifest))
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'docker-compose.yml' ? compose : f !== 'backup-manifest.json' ? null : JSON.stringify(manifest))
     expect(await asNew()).toBe(NEW)
     const line = "Its host mounts were not made, since this server's folders may differ (Mounts in its panel): /srv/shared at /mnt/shared (read-only), /srv/shared/shop at /mnt/workspace"
     expect(last()).toMatchObject({ as: NEW, result: 'ok', message: line })
@@ -946,6 +946,56 @@ describe('as a new sandbox', () => {
     d.restic.readConfig.mockImplementation(async (_s, f) => f === 'docker-compose.yml' ? 'services: [' : f === 'egress.json' ? null : JSON.stringify(manifest))
     expect(await asNew()).toBe(NEW)
     expect(last()).toMatchObject({ result: 'ok' })
+  })
+  describe('the passwords its template generated', () => {
+    const SECRET = 'Lndr!s3cret'
+    const has = (text: string | null) => d.restic.readConfig.mockImplementation(async (_s, f) => f === 'backup-manifest.json' ? JSON.stringify(manifest) : f === 'extras.json' ? text : null)
+    const shown = (name = NEW) => { try { return JSON.parse(fs.readFileSync(path.join(sandboxDir(name)!, 'extras.json'), 'utf8')) } catch { return undefined } }
+    const EXTRAS = { portainer_password: SECRET, portainer_url: 'http://shop-portainer.lvh.me' }
+    beforeEach(() => { manifest.template = 'portainer' })
+
+    it("are shown with the new one, with its own address: the data has them. Only the web's group may read the file", async () => {
+      has(JSON.stringify(EXTRAS))
+      await asNew()
+      expect(shown()).toEqual({ portainer_password: SECRET, portainer_url: 'http://new-portainer.lvh.me' })
+      if (process.platform !== 'win32') expect(fs.statSync(path.join(sandboxDir(NEW)!, 'extras.json')).mode & 0o777).toBe(0o640)
+      expect(last()).not.toHaveProperty('message')
+    })
+    it("not before its data is there", async () => {
+      has(JSON.stringify(EXTRAS))
+      d.restic.restoreVolume.mockImplementation(async () => { expect(shown()).toBeUndefined() })
+      await asNew()
+      expect(shown()).toBeDefined()
+    })
+    it('of a template that was removed since too; and for an admin who restores a user\'s', async () => {
+      manifest.template = 'dind-standard'
+      has(JSON.stringify(EXTRAS))
+      await asNew('new', 'admin')
+      expect(shown()).toMatchObject({ portainer_password: SECRET })
+    })
+    it.each([['none', null], ['none of them', '{}'], ['damaged ones', `{"portainer_password":"${SECRET}`]])('a backup with %s: that is said, and nothing is shown', async (_what, text) => {
+      for (const [i, template] of ['portainer', 'dind-standard'].entries()) {
+        manifest.template = template
+        has(text)
+        await asNew(`new${i}`)
+        expect(shown(`p9m-new${i}`)).toBeUndefined()
+        expect(last()).toMatchObject({ result: 'ok', message: expect.stringMatching(/does not hold the passwords/) })
+      }
+    })
+    it('a template that generates none: nothing to say', async () => {
+      manifest.template = 'empty'
+      has('{}')
+      await asNew()
+      expect(last()).not.toHaveProperty('message')
+    })
+    it('are in no log, no note and no settings for the web', async () => {
+      for (const [i, text] of [JSON.stringify(EXTRAS), `{"portainer_password":"${SECRET}`].entries()) {
+        has(text)
+        await asNew(`new${i}`)
+      }
+      for (const f of [console.log, console.warn, console.error]) expect(JSON.stringify(vi.mocked(f).mock.calls)).not.toContain(SECRET)
+      expect(JSON.stringify([last(), d.create.mock.calls])).not.toContain(SECRET)
+    })
   })
   it('nothing secret is logged', async () => {
     await asNew()

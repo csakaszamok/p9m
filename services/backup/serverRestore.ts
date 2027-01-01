@@ -16,6 +16,7 @@ import { listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeyFormat'
 import { backupNote } from '../versionStep'
 import { WEB_READS } from '../webUser'
+import { EXTRAS_FILE, extrasOf } from '../extras'
 import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
@@ -256,9 +257,9 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   const files: Plan['files'] = []
   const grants = grantsOf(await read('app-names.json'))
   if (grants.length) files.push({ file: 'app-names.json', text: JSON.stringify({ names: grants }), mode: 0o644 })
-  const extrasText = await read('extras.json')
+  const extrasText = await read(EXTRAS_FILE)
   const extras = extrasOf(extrasText)
-  if (extras) files.push({ file: 'extras.json', text: JSON.stringify(extras), mode: WEB_READS })
+  if (extras) files.push({ file: EXTRAS_FILE, text: JSON.stringify(extras), mode: WEB_READS })
   else if (extrasText !== null) notes.push('Its extras.json (the passwords its template made) is damaged: left empty')
   // The template's stack, with those passwords; read by the sandbox (as /inner)
   const inner = await read('inner/docker-compose.yml')
@@ -334,13 +335,6 @@ function keysOf(text: string | null): { keys: string[]; left: number } {
 function grantsOf(text: string | null): string[] {
   const names = (json(text) as { names?: unknown } | null)?.names
   return Array.isArray(names) ? [...new Set(names.filter((n): n is string => typeof n === 'string' && parseGrant(n) !== null))] : []
-}
-
-/** The template's generated values, by name: strings only; null when there is none or it is damaged. */
-function extrasOf(text: string | null): Record<string, string> | null {
-  const v = json(text)
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
-  return Object.values(v).every(x => typeof x === 'string') ? v as Record<string, string> : null
 }
 
 /** Whether its backups were on when that backup was made. */
