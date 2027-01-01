@@ -2253,6 +2253,7 @@
 </ol>
 <p>A token shorter than 32 characters, or one with a space in it, is not taken: the log of <code>p9m</code> says so at the start, and <code>/metrics</code> stays off (<code>404</code>).</p>
 <p><code>METRICS_TOKEN</code> opens <code>/metrics</code> and nothing else, and nothing else opens <code>/metrics</code>: no access token, no signed-in browser, and not <code>ADMIN_TOKEN</code>. To change it, change it in <code>.env</code> and run <code>docker compose up -d</code> again.</p>
+<p>Keep this token out of your sandboxes. Purgatorium refuses a request from a sandbox even with it, but a program there that reaches the server by its public address looks like anybody outside. With that address in <a href="../egress/#settings"><code>HOST_ADDRESSES</code></a> only an admin can let a sandbox reach it. <code>setup.sh</code> fills that setting in; behind NAT, add the public address yourself.</p>
 <h2 id="prometheus-on-the-same-server">Prometheus on the same server<a class="headerlink" href="#prometheus-on-the-same-server" title="Permanent link">&para;</a></h2>
 <p>This is the simplest way, and it works the same when the server <a href="../web-ui/#certificates">asks for client certificates</a>. Run Prometheus beside Purgatorium, in your <code>docker-compose.override.yml</code> (when <code>.env</code> sets <code>COMPOSE_FILE</code>, add that file's name to it):</p>
 <div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
