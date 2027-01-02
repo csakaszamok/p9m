@@ -10,6 +10,9 @@ describe('style.css', () => {
   it('hidden always hides, whatever display a class sets', () => {
     expect(css).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important\s*;?\s*\}/)
   })
+  it('nothing hides the time left until the sign-out, on no screen', () => {
+    for (const [, body] of css.matchAll(/\.(?:idle-left|account)(?:\.soon)?\s*\{([^}]*)\}/g)) expect(body).not.toMatch(/display:\s*none|visibility:\s*hidden/)
+  })
   it('ember is the primary colour', () => {
     expect(css).toMatch(/button\.primary[^{]*\{[^}]*background:\s*#ea580c/)
   })
