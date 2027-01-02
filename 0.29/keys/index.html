@@ -1358,10 +1358,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#give-a-token" class="md-nav__link">
+  <a href="#give-a-token-for-github" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Give a token
+        Give a token for GitHub
       
     </span>
   </a>
@@ -1404,6 +1404,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#another-purgatorium-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Another Purgatorium server
+      
+    </span>
+  </a>
   
 </li>
       
@@ -2083,10 +2094,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#give-a-token" class="md-nav__link">
+  <a href="#give-a-token-for-github" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Give a token
+        Give a token for GitHub
       
     </span>
   </a>
@@ -2133,6 +2144,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#another-purgatorium-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Another Purgatorium server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-it-does-not-work" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2162,8 +2184,12 @@
 
 <h1 id="tokens-the-sandbox-never-has">Tokens the sandbox never has<a class="headerlink" href="#tokens-the-sandbox-never-has" title="Permanent link">&para;</a></h1>
 <p>A token inside a sandbox can be read by everything that runs there: a program that was installed, an agent, a page that talked the agent into something. On the <strong>Keys</strong> tab of a sandbox its owner gives Purgatorium a token instead. Git in the sandbox then works with it, and the token is not in the sandbox: not in a file, a variable or its Docker.</p>
-<p>So far this is for <strong>git with GitHub</strong>: <code>git clone</code>, <code>git fetch</code> and <code>git pull</code> of private repositories, and <code>git push</code> to those you choose. The GitHub API (<code>gh</code>, pull requests) and large files of Git LFS do not go this way.</p>
-<h2 id="give-a-token">Give a token<a class="headerlink" href="#give-a-token" title="Permanent link">&para;</a></h2>
+<p>So far this is for:</p>
+<ul>
+<li><strong>git with GitHub</strong>: <code>git clone</code>, <code>git fetch</code> and <code>git pull</code> of private repositories, and <code>git push</code> to those you choose. The GitHub API (<code>gh</code>, pull requests) and large files of Git LFS do not go this way.</li>
+<li><strong><a href="#another-purgatorium-server">another Purgatorium server</a></strong>: an agent or a program here works with a sandbox there, through its API and MCP.</li>
+</ul>
+<h2 id="give-a-token-for-github">Give a token for GitHub<a class="headerlink" href="#give-a-token-for-github" title="Permanent link">&para;</a></h2>
 <ol>
 <li>At GitHub make a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a>: only the repositories this sandbox needs, and a date it ends. The permission is <strong>Contents: Read-only</strong>, or <strong>Contents: Read and write</strong> if the sandbox is to push to any of them. Give it no other, <strong>Workflows</strong> neither. A classic token (<code>ghp_…</code>) is not taken: it opens everything its user can reach.</li>
 <li>In Purgatorium open the sandbox → <strong>Keys</strong>. Write the repositories, one a line (<code>owner/repository</code>), under <strong>Read only</strong> or <strong>Read and write</strong>, and the token. <strong>Save</strong>.</li>
@@ -2183,7 +2209,7 @@ git<span class="w"> </span>config<span class="w"> </span>--global<span class="w"
 <li><strong>Nothing in the sandbox can take the token away.</strong> What runs there can <em>use</em> it while it is given: it can read every repository on the list, write to those under <strong>Read and write</strong>, and send what it read to any place the <a href="../egress/">firewall</a> lets it reach. Keep the list short.</li>
 <li><strong>The firewall holds here too.</strong> <code>github.com</code> has to be allowed on the <strong>Outgoing</strong> tab, as for a connection of the sandbox's own.</li>
 <li><strong>The server's administrator</strong> is trusted: root on the server can read the memory of <code>p9m-keys</code>. <a href="../security/#what-a-break-in-into-the-web-can-still-do">A break-in into the web service</a> could see a token while it is typed in, and let another sandbox use one that is there, but not read it back.</li>
-<li>Between the sandbox and <code>p9m-keys</code> it is plain HTTP, inside the server. To GitHub it is HTTPS, to <code>github.com</code> only, and a redirect is not followed.</li>
+<li>Between the sandbox and <code>p9m-keys</code> it is plain HTTP, inside the server. To GitHub it is HTTPS, to <code>github.com</code> only, and to another Purgatorium it is HTTPS, to the address its entry has. The certificate is checked, and a redirect is not followed.</li>
 </ul>
 <h3 id="what-a-right-to-write-means">What a right to write means<a class="headerlink" href="#what-a-right-to-write-means" title="Permanent link">&para;</a></h3>
 <p>Any program in the sandbox can push to a repository under <strong>Read and write</strong>, not only you or your agent.</p>
@@ -2216,6 +2242,24 @@ git<span class="w"> </span>config<span class="w"> </span>--global<span class="w"
 <li>If workflows with secrets run on every push, limit them to protected branches, or keep those secrets in an environment that needs an approval.</li>
 </ul>
 <p>Each push is in the <a href="../audit-log/">audit log</a> (<code>keys.github.push</code>), with the repository and whether it reached GitHub (<code>sent</code>). GitHub can still refuse a branch in it, for a protected branch or a workflow file: only git says so, and the log has <code>sent</code> for it too. Which branches it changed is at GitHub.</p>
+<h2 id="another-purgatorium-server">Another Purgatorium server<a class="headerlink" href="#another-purgatorium-server" title="Permanent link">&para;</a></h2>
+<p>A sandbox can work with sandboxes on other, independent Purgatorium servers. Each is an entry on the <strong>Keys</strong> tab, up to 20 for a sandbox; two sandboxes on one server are two entries.</p>
+<ol>
+<li>On the <strong>other</strong> server make an <a href="../web-ui/#access-tokens">access token</a> with access to <strong>one sandbox only</strong>, and a date it ends.</li>
+<li>Here open the sandbox → <strong>Keys</strong> → <strong>Other p9m servers</strong>: a name of your choice (<code>office</code>), the server's address (<code>https://p9m.example.com</code>, with its port if it is not 443) and the token. <strong>Save</strong> asks that server whose token it is, and keeps it only if it is limited to one sandbox.</li>
+<li>In the sandbox use these addresses, without a token:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>http://keys.p9m/p9m/office/me
+curl<span class="w"> </span>http://keys.p9m/p9m/office/sandboxes/p9m-shop
+claude<span class="w"> </span>mcp<span class="w"> </span>add<span class="w"> </span>--transport<span class="w"> </span>http<span class="w"> </span>office<span class="w"> </span>http://keys.p9m/p9m/office/mcp
+</code></pre></div>
+<p><code>curl http://keys.p9m/</code> lists the entries, with the name of the sandbox each is for.</p>
+<p><strong>What the token opens, every program in this sandbox can use</strong>: it reads, changes and deletes the files of the sandbox there, with the passwords in them, starts and stops it, and opens its apps. That is as good as being in it. A token for everything its user has, one made by the Claude desktop app and <code>ADMIN_TOKEN</code> are refused.</p>
+<p><strong>What goes through</strong> is a closed list: the sandbox's record, wake, sleep, deep sleep, restart, keep awake, the starter's compose file, logs, containers, volumes, images, files, its outgoing traffic (to read, and to ask for an address) and a ticket for an app that is not public. The same over MCP, where a message may have 1 MB; larger files go over the API (<code>PUT …/files/content?path=…</code>). Refused is what would leave a lasting secret in this sandbox, its Docker keys, a project link and its SSH key, and everything not named here. But a file may hold a secret of its own, and is not looked into.</p>
+<p><strong>Which address.</strong> <code>https://</code> and a name, with a certificate that is trusted publicly: one of a company's own CA is not. A private address is always refused, whatever the firewall allows: <code>p9m-keys</code> is inside the server, and the sandbox is not to reach the server's network through it. For a public one the sandbox's firewall is asked at each request: allow the server on the <strong>Outgoing</strong> tab. <strong>This same server</strong> is no exception: its name leads to an address of its host, which only an admin can allow for a sandbox, and only if the address is a public one.</p>
+<p><strong>A server that asks for client certificates:</strong> make the <code>.pem</code> of <a href="../web-ui/#programs">a program</a> for that sandbox there, and paste its text under <strong>That server asks for a client certificate</strong>. It is kept and used as the token is.</p>
+<p>To change an entry, save it again under its name, with everything in it. <strong>Remove</strong> forgets it at once, by an admin too; revoke the token on the other server as well. Giving and removing are in the <a href="../audit-log/">audit log</a> here (<code>keys.server.set</code>, <code>keys.server.remove</code>); what is done with the token is in the other server's, under its own name.</p>
+<p>Not this way: SSH, the other sandbox's Docker, <code>docker login</code> to its registry, and its apps themselves (a public one is reached at its own address).</p>
 <h2 id="when-it-does-not-work">When it does not work<a class="headerlink" href="#when-it-does-not-work" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2267,7 +2311,37 @@ git<span class="w"> </span>config<span class="w"> </span>--global<span class="w"
 </tr>
 </tbody>
 </table>
-<p><code>http://keys.p9m/</code> answers inside the sandbox with the setup line and the repositories a token is kept for. An owner who has no web UI (<code>USER_CONSOLE=false</code>) has no <strong>Keys</strong> tab.</p>
+<table>
+<thead>
+<tr>
+<th>From <code>http://keys.p9m/p9m/…</code></th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>404</code>, <em>No p9m server of that name</em></td>
+<td>It was not given, or Purgatorium was restarted since: give it again</td>
+</tr>
+<tr>
+<td><code>403</code> with a word about the firewall</td>
+<td>Allow the server on the <strong>Outgoing</strong> tab</td>
+</tr>
+<tr>
+<td><code>403</code>, <em>does not pass this call on</em></td>
+<td>It is not among what goes through</td>
+</tr>
+<tr>
+<td><code>502</code>, <em>does not take the token any more</em></td>
+<td>It ended or was revoked there, or its sandbox is gone: make a new one</td>
+</tr>
+<tr>
+<td><code>502</code>, <em>ended the connection</em></td>
+<td>The server may let nobody in without a client certificate</td>
+</tr>
+</tbody>
+</table>
+<p><code>http://keys.p9m/</code> answers inside the sandbox with the setup line, the repositories a token is kept for and the other servers. An owner who has no web UI (<code>USER_CONSOLE=false</code>) has no <strong>Keys</strong> tab.</p>
 
 
 

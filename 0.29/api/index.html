@@ -2178,12 +2178,17 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/sandboxes/:name/keys</code></td>
-<td>Which <a href="../keys/">tokens the sandbox may use</a> without having them: <code>available</code> (<code>yes</code>, or why not: <code>gateway</code>, <code>service</code>), <code>github</code> (<code>repos</code>, <code>since</code>, <code>last_used</code>; <code>null</code>: none), <code>may</code>. Never a token. Browser session only</td>
+<td>Which <a href="../keys/">tokens the sandbox may use</a> without having them: <code>available</code> (<code>yes</code>, or why not: <code>gateway</code>, <code>service</code>), <code>github</code> (<code>repos</code>, <code>since</code>, <code>last_used</code>; <code>null</code>: none), <code>p9m</code> (other Purgatorium servers: <code>entry</code>, <code>address</code>, <code>sandbox</code>, <code>certificate</code>, <code>since</code>, <code>last_used</code>), <code>may</code>. Never a token. Browser session only</td>
 </tr>
 <tr>
 <td><code>PUT</code>, <code>DELETE</code></td>
 <td><code>/sandboxes/:name/keys/github</code></td>
 <td>Give it a fine-grained GitHub token for these repositories (<code>{"token": "…", "repos": [{"repo": "owner/repository", "write": true}]}</code>; without <code>write</code> only for reading; without <code>token</code> the one that is there stays), its owner only; or remove it, an admin too. Browser session only</td>
+</tr>
+<tr>
+<td><code>PUT</code>, <code>DELETE</code></td>
+<td><code>/sandboxes/:name/keys/p9m/:entry</code></td>
+<td>Give it the use of a sandbox on <a href="../keys/#another-purgatorium-server">another Purgatorium</a> (<code>{"address": "https://p9m.example.com", "token": "p9m_…", "certificate": "…"}</code>, <code>certificate</code> optional), its owner only: <code>422</code> when that server was not reached or the token is not limited to one sandbox; or remove it, an admin too. Browser session only</td>
 </tr>
 <tr>
 <td><code>GET</code>, <code>PUT</code></td>

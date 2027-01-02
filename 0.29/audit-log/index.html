@@ -2535,6 +2535,14 @@
 <td>The owner or an admin removes it</td>
 </tr>
 <tr>
+<td><code>keys.server.set</code></td>
+<td>The owner gives a sandbox the use of a token for a sandbox on <a href="../keys/#another-purgatorium-server">another Purgatorium</a>, or tries to (<code>entry</code>, its name here; <code>address</code>; <code>sandbox</code>, the one there; <code>certificate</code>: with a client certificate). Never the token</td>
+</tr>
+<tr>
+<td><code>keys.server.remove</code></td>
+<td>The owner or an admin removes it (<code>entry</code>)</td>
+</tr>
+<tr>
 <td><code>keys.github.push</code></td>
 <td>A sandbox pushes with that token, recorded as <code>system</code> (<code>repository</code>, <code>result</code>): <code>sent</code> (GitHub took it; a protected branch or a workflow file in it can still be refused, which git alone says), <code>broken off</code> (no answer came: it may have arrived), <code>refused</code> (not given for writing) or <code>GitHub 403</code> and the like (refused there). At most 1000 pushes a day per sandbox, and the last one says so; refusals once a day for each repository, at most 50</td>
 </tr>
