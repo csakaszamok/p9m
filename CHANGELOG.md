@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.18-preview] - 2027-01-02
+
+A new sandbox is there within seconds, also with Claude Code, there are two templates instead of seven, and the browser terminal can read Claude's questions aloud. Before the upgrade look at `DEFAULT_TEMPLATE` in `.env`: if it names a template that is gone, change it (see *Fewer templates*).
+
 ### Added
 
 - **The browser terminal can read Claude's questions aloud:** choose a voice in its top bar. It is silent until you do. See [Claude's questions, read aloud](docs/shell-and-logs.md#claudes-questions-read-aloud).
