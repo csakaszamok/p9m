@@ -50,10 +50,25 @@ export function bringStackUp(name: string, dir: string, project: string, incarna
   void up(name, k)
 }
 
+/** How long a failed compose waits to see whether its sandbox was only being stopped: its Docker ends seconds before it */
+const STOPPING_MS = 15_000
+const LOOK_EVERY_MS = 1000
+
+/** Whether the sandbox stopped after that start of it, or is stopping now */
+async function stoppedSince(name: string, startedAt: string | undefined): Promise<boolean> {
+  for (const until = Date.now() + STOPPING_MS; ; await new Promise(r => setTimeout(r, LOOK_EVERY_MS))) {
+    const now = await containerRunState(name)
+    if (!now?.running || now.startedAt !== startedAt) return true
+    if (Date.now() >= until) return false
+  }
+}
+
 async function up(name: string, k: Known): Promise<void> {
   if (running.has(k.incarnation)) return
   running.add(k.incarnation)
   delete k.error
+  const startedAt = (await containerRunState(name))?.startedAt
+  let again = false
   try {
     await composeUpInner(name, k.project, { exec: execRun })
     if (!same(name, k)) return
@@ -61,11 +76,14 @@ async function up(name: string, k: Known): Promise<void> {
     known.delete(name)
     console.log(`[create] ${name}: its starter stack is up, ${((Date.now() - k.since) / 1000).toFixed(1)} s after the create`)
   } catch (err) {
-    // Asleep or deleted in the middle: no fault of the stack
-    if (!same(name, k) || !(await containerRunState(name))?.running) return
-    k.error = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
-    console.error(`[create] ${name}: its starter stack did not come up, and is tried again at its next start: ${k.error}`)
+    // Asleep or deleted in the middle: no fault of the stack. Awake again by now: that start found this one still at it
+    if (await stoppedSince(name, startedAt)) again = same(name, k) && !!(await containerRunState(name))?.running
+    else if (same(name, k)) {
+      k.error = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
+      console.error(`[create] ${name}: its starter stack did not come up, and is tried again at its next start: ${k.error}`)
+    }
   } finally { running.delete(k.incarnation) }
+  if (again) void up(name, k)
 }
 
 /** The sandbox was started: one whose stack has not come up yet goes on */
