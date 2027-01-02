@@ -101,6 +101,12 @@ describe('loadTemplateText', () => {
   })
 })
 
+describe('the stack of claude-code', () => {
+  it('has a terminal that takes accented letters', () => {
+    expect(servicesOf('claude-code').claude.environment).toEqual({ LANG: 'C.UTF-8' })
+  })
+})
+
 describe('the stack of starter', () => {
   // 127.0.0.1 would make it private (no link): spec 2026-10-02-private-ports
   it('publishes its port on all interfaces, so it gets a link', () => {
