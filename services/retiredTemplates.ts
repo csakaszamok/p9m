@@ -4,6 +4,8 @@ import { BUILTIN_DEFAULT_TEMPLATE } from './defaultTemplate'
 export interface RetiredTemplate {
   /** The template to take in its place */
   instead: string
+  /** What to do beside that, for the same as before */
+  how?: string
   /** As in its template.yaml: the processors the images in its sandboxes' data are made for */
   arch?: string[]
 }
@@ -13,8 +15,12 @@ export interface RetiredTemplate {
  * template writes its name in, and its sandboxes' backups and copies stay good.
  */
 export const RETIRED_TEMPLATES: Record<string, RetiredTemplate> = {
-  'dind-standard': { instead: 'portainer' },
-  'sysbox-sandbox': { instead: 'portainer' },
+  'dind-standard': { instead: 'empty' },
+  'sysbox-sandbox': { instead: 'empty' },
+  'portainer': { instead: 'empty', how: 'then start docs/examples/portainer in it' },
+  'tcp-demo': { instead: 'empty', how: 'then start docs/examples/tcp-demo in it' },
+  'claude-code-minimal': { instead: 'claude-code' },
+  'claude-code-ecc': { instead: 'claude-code', arch: ['amd64'] },
 }
 
 const has = (name: string) => listTemplates().some(t => t.name === name)
@@ -42,14 +48,14 @@ export const archOfData = (name: string, t: Pick<SandboxTemplate, 'name' | 'arch
 /** For who asks for a new sandbox from it; undefined: it is not a retired one */
 export function retiredRefusal(name: string): string | undefined {
   const r = retiredTemplate(name)
-  return r && `the template ${name} was removed: take ${r.instead} instead (GET /templates lists them all)`
+  return r && `the template ${name} was removed: take ${r.instead} instead${r.how ? `, ${r.how}` : ''} (GET /templates lists them all)`
 }
 
 /** For a create that names none, and for the log at start */
 export function retiredDefault(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const name = env.DEFAULT_TEMPLATE
   const r = name ? retiredTemplate(name) : undefined
-  return r && `DEFAULT_TEMPLATE in .env names ${name}, a template that was removed: the administrator has to set it to ${r.instead} (or to empty, for no starter stack), then run docker compose up -d`
+  return r && `DEFAULT_TEMPLATE in .env names ${name}, a template that was removed: the administrator has to set it to ${r.instead}${r.instead === BUILTIN_DEFAULT_TEMPLATE ? '' : ` (or to ${BUILTIN_DEFAULT_TEMPLATE}, for no starter stack)`}, then run docker compose up -d`
 }
 
 /** For who restores a sandbox made from one: what differs. null: nothing */

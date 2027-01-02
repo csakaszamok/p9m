@@ -40,7 +40,7 @@ function imagesInCode(source, where) {
 export function imagesNamed(root) {
   const files = (dir, wanted) => fs.readdirSync(path.join(root, dir), { recursive: true }).map(f => path.posix.join(dir, String(f).replaceAll('\\', '/'))).filter(f => wanted.test(f)).sort()
   const text = f => fs.readFileSync(path.join(root, f), 'utf8')
-  const composes = [...fs.readdirSync(root).filter(f => /^docker-compose.*\.yml$/.test(f)), 'runtimes/gvisor.yaml', ...files('templates', /\/compose\.yaml$/)]
+  const composes = [...fs.readdirSync(root).filter(f => /^docker-compose.*\.yml$/.test(f)), 'runtimes/gvisor.yaml', ...files('templates', /\/compose\.yaml$/), ...files('docs/examples', /\/compose\.yaml$/)]
   const amd64Only = f => {
     const meta = path.join(root, path.dirname(f), 'template.yaml')
     const { arch } = (f.startsWith('templates/') && fs.existsSync(meta) && yaml.load(fs.readFileSync(meta, 'utf8'))) || {}

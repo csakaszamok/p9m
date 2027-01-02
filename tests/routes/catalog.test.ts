@@ -26,10 +26,11 @@ vi.mock('../../services/qemuHost', () => ({
   KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => kvm),
   onDockerDesktop: vi.fn(async () => { if (os instanceof Error) throw os; return os === 'Docker Desktop' }),
 }))
+const catalog = [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }, { name: 'empty', description: 'Empty', compose: {} }]
 vi.mock('../../services/templateLoader', () => ({
-  listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }, { name: 'empty', description: 'Empty', compose: {} },
-    // Only for a create with a host folder, which the forms and lists that read this have not
-    { name: 'workspace', description: 'A folder', compose: {}, needs_mount: '/mnt/workspace' }],
+  listTemplates: () => catalog,
+  // Which are left out: tests/services/templateLoader.test.ts
+  offeredTemplates: () => catalog,
   loadTemplate: (name: string) => {
     if (name !== 'starter') throw new Error(`Template not found: ${name}`)
     return { name: 'starter', description: 'Portainer', compose: {} }
@@ -210,7 +211,7 @@ describe('GET /templates/:name', () => {
     expect(res.status).toBe(404)
     expect(await res.json()).toEqual({ error: 'Template not found' })
     const removed = await templateOne(req('/templates/dind-standard'))
-    expect([removed.status, (await removed.json()).error]).toEqual([404, expect.stringContaining('take portainer instead')])
+    expect([removed.status, (await removed.json()).error]).toEqual([404, expect.stringContaining('take empty instead')])
     expect((await templateOne(req('/templates/starter', null))).status).toBe(401)
   })
 })

@@ -109,6 +109,11 @@ vi.stubEnv('DEFAULT_TEMPLATE', 'starter')
 vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
 vi.stubEnv('HOST_ADDRESS', '127.0.0.1')
 vi.stubEnv('TEMPLATES_DIR', './templates')
+/** With templates that generate values (before_script), which none of the shipped ones does: as an administrator's own */
+async function withOwnTemplates<T>(run: () => Promise<T>): Promise<T> {
+  vi.stubEnv('TEMPLATES_DIR', './tests/fixtures/templates')
+  try { return await run() } finally { vi.stubEnv('TEMPLATES_DIR', './templates') }
+}
 vi.stubEnv('RUNTIMES_DIR', './runtimes')
 vi.stubEnv('SANDBOXES_DIR', '/opt/sandboxes')
 vi.stubEnv('ARCHIVE_DIR', '/opt/archive')
@@ -283,7 +288,7 @@ describe('sandbox service', () => {
   }, 60000)
 
   it('the portainer template returns its address and password', async () => {
-    const result = await createSandbox('u1p', true, undefined, undefined, 'admin', 'portainer')
+    const result = await withOwnTemplates(() => createSandbox('u1p', true, undefined, undefined, 'admin', 'portainer'))
     expect(result.extras.portainer_password).toBeTruthy()
     expect(result.extras.portainer_url).toBeTruthy()
   }, 60000)
@@ -654,7 +659,7 @@ describe('sandbox service', () => {
   }, 60000)
 
   for (const runtime of ['kata', 'sysbox']) {
-    for (const template of ['starter', 'tcp-demo']) {
+    for (const template of ['starter', 'claude-code']) {
       it(`${runtime} + ${template}: the outer compose from the runtime, labelled with both names`, async () => {
         vi.mocked(fs.writeFileSync).mockClear()
         const raw = `m-${runtime}-${template}`
@@ -1021,7 +1026,7 @@ describe('sandbox service', () => {
 
   it('sysbox + tcp-demo: the inner compose from the template, with the generated demo password', async () => {
     vi.mocked(fs.writeFileSync).mockClear()
-    const result = await createSandbox('demo9', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox')
+    const result = await withOwnTemplates(() => createSandbox('demo9', true, undefined, undefined, 'admin', 'tcp-demo', 'sysbox'))
     expect(result.extras.demo_password).toMatch(/^[0-9a-f]{24}$/)
     const inner = written('p9m-demo9', 'inner/docker-compose.yml')!
     expect(Object.keys((yaml.load(inner) as { services: Record<string, unknown> }).services)).toEqual(['db', 'redis', 'ssh', 'pgweb'])
@@ -1728,7 +1733,7 @@ describe('HTTPS routing in runtimes', () => {
       vi.mocked(listManagedContainers).mockResolvedValue([])
       mockFetch.mockResolvedValue({ ok: true, json: async () => ({ proxies: [{ conf: { customDomains: ['sch1-portainer.lvh.me'] } }] }) })
       // the portainer template's before_script makes the URL; it only runs with the template's stack
-      const r = await createSandbox('sch1', true, undefined, undefined, 'admin', 'portainer')
+      const r = await withOwnTemplates(() => createSandbox('sch1', true, undefined, undefined, 'admin', 'portainer'))
       expect(r.extras.portainer_url).toMatch(/^https:\/\/sch1-portainer\./)
     } finally {
       if (prev === undefined) delete process.env.PUBLIC_URL

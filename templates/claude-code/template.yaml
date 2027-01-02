@@ -1,1 +1,1 @@
-description: "Claude Code (Docker Sandboxes' image) next to the sandbox's own Docker: open the terminal in the claude container, run claude"
+description: "Claude Code next to the sandbox's own Docker, with docker and git: open the terminal in the claude container, run claude"

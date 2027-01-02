@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Fewer templates:** a new sandbox starts from `empty` or `claude-code`. `claude-code` is now the slim image, until now `claude-code-minimal`: a download of about 290 MB instead of 780, which on `gvisor` is unpacked far sooner. Portainer and the TCP demo are [examples to start in a sandbox](docs/runtimes-templates.md#what-used-to-be-a-template) with a password of your own, and the docs say how to add ECC to Claude Code. Sandboxes made from a removed template work on, and their backups and copies stay good. If `DEFAULT_TEMPLATE` in `.env` names one (`portainer`, `tcp-demo`, `claude-code-minimal` or `claude-code-ecc`), change it: until then a create that names no template is refused, and the message says what to set. `starter` is no longer listed; a create can still name it.
+
+### Fixed
+
+- **Accented letters in the terminal of the `claude` container:** typed ones are shown right, and Backspace removes them whole. Until now half of one could stay in what you typed. New sandboxes have it.
+
 ## [0.29.17-preview] - 2027-01-02
 
 Claude goes on working when you close the browser, selecting in the browser terminal copies, and a sandbox uses a GitHub token, or another Purgatorium server, without having the token. Take this release's `docker-compose.yml`: it has one more service.

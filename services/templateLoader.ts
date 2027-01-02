@@ -19,6 +19,8 @@ export interface SandboxTemplate {
   inner_project_name?: string
   /** A place in the sandbox where its stack needs a host folder: only for a create with a mount there (the admin's), so it is not listed. */
   needs_mount?: string
+  /** Left out of the list and the form; a create that names it works */
+  hidden?: boolean
   /** The processors its images are made for, when they are not made for both (templateArch.ts refuses the others) */
   arch?: string[]
 }
@@ -48,6 +50,7 @@ export function loadTemplate(name: string, dir = defaultDir()): SandboxTemplate 
     ...(meta.deep_sleep_after ? { deep_sleep_after: meta.deep_sleep_after } : {}),
     ...(meta.inner_project_name ? { inner_project_name: meta.inner_project_name } : {}),
     ...(meta.needs_mount ? { needs_mount: meta.needs_mount } : {}),
+    ...(meta.hidden === true ? { hidden: true } : {}),
     ...(meta.arch ? { arch: meta.arch } : {}),
   }
 }
@@ -58,6 +61,9 @@ export function loadTemplateText(name: string, dir = defaultDir()): string {
   if (!CATALOG_NAME.test(name) || !fs.existsSync(composeFile)) throw new Error(`Template not found: ${name}`)
   return fs.readFileSync(composeFile, 'utf8')
 }
+
+/** Those offered to whoever makes a sandbox; a hidden one only when it is this server's default */
+export const offeredTemplates = (def: string, dir = defaultDir()): SandboxTemplate[] => listTemplates(dir).filter(t => !t.needs_mount && (!t.hidden || t.name === def))
 
 export function listTemplates(dir = defaultDir()): SandboxTemplate[] {
   if (!fs.existsSync(dir)) return []

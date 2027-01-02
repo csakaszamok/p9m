@@ -32,3 +32,10 @@ name_of() {
 }
 # unnamed WHAT: a create whose answer did not come, or has no name
 unnamed() { echo "WARNING: $1: no name in the create's answer, so a sandbox may be left on this server" >&2; }
+
+# start_example SANDBOX NAME VARIABLE=VALUE: docs/examples/NAME started in the sandbox, as its first lines say
+start_example() {
+  local i
+  for i in $(seq 1 60); do sbx "$1" docker info >/dev/null 2>&1 && break; sleep 2; done
+  sbx -i "$1" sh -c "mkdir -p /root/$2 && cd /root/$2 && cat > compose.yaml && env '$3' docker compose up -d" < "$(dirname "${BASH_SOURCE[0]}")/../docs/examples/$2/compose.yaml" 2>&1
+}

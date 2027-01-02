@@ -3,20 +3,20 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 
-const templates = path.join(process.cwd(), 'templates')
-const images = fs.readdirSync(templates).flatMap(dir => {
-  const compose = yaml.load(fs.readFileSync(path.join(templates, dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { image?: string }> } | undefined
+const stacks = ['templates', 'docs/examples'].flatMap(root => fs.readdirSync(root).filter(dir => fs.existsSync(path.join(root, dir, 'compose.yaml'))).map(dir => `${root}/${dir}`))
+const images = stacks.flatMap(dir => {
+  const compose = yaml.load(fs.readFileSync(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { image?: string }> } | undefined
   return Object.entries(compose?.services ?? {}).map(([service, s]) => ({ dir, service, image: s.image ?? '' }))
 })
 // Our own, built weekly and signed: a new sandbox is to have a fresh Claude Code (docs/verify.md)
 // Our own with a version: its digest is there only once a release has published it
 const WORKSPACE = `ghcr.io/csakaszamok/p9m-workspace:${fs.readFileSync('images/workspace/VERSION', 'utf8').trim()}`
-const ROLLING = ['ghcr.io/csakaszamok/p9m-claude-code-minimal:latest', 'ghcr.io/csakaszamok/p9m-claude-code-ecc:latest']
+const ROLLING = ['ghcr.io/csakaszamok/p9m-claude-code-minimal:latest']
 
-describe('shipped templates', () => {
+describe('shipped templates and examples', () => {
   // A change of the image without a new version would reach nobody: a published version is never pushed again
   it('the workspace template takes the version images/workspace is at', () => {
-    expect(images.filter(i => i.dir === 'workspace').map(i => i.image.split('@')[0])).toEqual([WORKSPACE])
+    expect(images.filter(i => i.dir === 'templates/workspace').map(i => i.image.split('@')[0])).toEqual([WORKSPACE])
   })
   // `./src:/app` in a compose file, and `docker run -v "$PWD":/app`: the terminal's docker sends the path as it has it
   it('the workspace template has the folder at one path, for the sandbox\'s Docker and in the terminal', () => {
@@ -34,7 +34,7 @@ describe('shipped templates', () => {
   })
   // A tag moved upstream would run in every new sandbox
   it('name each image by a version and its digest, but for our own weekly ones', () => {
-    expect(images.length).toBeGreaterThan(10)
+    expect(images.length).toBeGreaterThan(7)
     const loose = images.filter(i => !ROLLING.includes(i.image) && i.image !== WORKSPACE && !/^[\w./-]+:(?!latest@)[\w.-]*\d[\w.-]*@sha256:[0-9a-f]{64}$/.test(i.image))
     expect(loose).toEqual([])
   })
@@ -47,15 +47,13 @@ describe('shipped templates', () => {
     const { updates } = yaml.load(fs.readFileSync('.github/dependabot.yml', 'utf8')) as { updates: Array<Record<string, unknown>> }
     const compose = updates.filter(u => u['package-ecosystem'] === 'docker-compose')
     expect(compose).toHaveLength(1)
-    expect(compose[0].directories).toEqual([...new Set(images.map(i => `/templates/${i.dir}`))].sort())
+    expect(compose[0].directories).toEqual([...new Set(images.map(i => `/${i.dir}`))].sort())
     expect(new Set(updates.map(u => u['target-branch'])).size).toBe(1)
   })
   // 127.0.0.1:port:port is private to the sandbox (no link): the demo stacks publish on all interfaces
   it('publish no port on 127.0.0.1', () => {
-    for (const dir of fs.readdirSync(path.join(process.cwd(), 'templates'))) {
-      const file = path.join(process.cwd(), 'templates', dir, 'compose.yaml')
-      if (!fs.existsSync(file)) continue
-      const ports = fs.readFileSync(file, 'utf8').split('\n').filter(l => /^\s*-\s*"?127\.0\.0\.1:/.test(l))
+    for (const dir of stacks) {
+      const ports = fs.readFileSync(path.join(dir, 'compose.yaml'), 'utf8').split('\n').filter(l => /^\s*-\s*"?127\.0\.0\.1:/.test(l))
       expect(ports, dir).toEqual([])
     }
   })

@@ -203,7 +203,7 @@ describe('the release workflows', () => {
 
   it.each([
     ['release', images, { p9m: BOTH, 'claude-ssh': BOTH, 'egress-build': BOTH, 'gvisor-build': BOTH, 'workspace-build': BOTH }],
-    // The claude-code-ecc template says that its image is for amd64 only
+    // The image with ECC (teleport --ecc) is for amd64 only
     ['weekly', weekly.jobs.images.steps, { minimal: BOTH, ecc: undefined }],
   ])('build for amd64 and arm64 (the %s ones), with emulation set up before the first', (_name, steps, platforms) => {
     const isBuild = (s: Step) => !!s.uses?.startsWith('docker/build-push-action@')

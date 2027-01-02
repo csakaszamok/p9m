@@ -18,7 +18,7 @@ export const openapi = {
           type: 'object',
           properties: {
             runtime: { type: 'string', example: 'sysbox', description: 'How the sandbox runs (GET /runtimes). Omit for DEFAULT_RUNTIME (auto: gvisor wherever Docker has it, else qemu on Docker Desktop for Windows with KVM, else sysbox); kata where allowed (opt-in).' },
-            template: { type: 'string', example: 'starter', description: 'What runs inside (GET /templates). Omit for DEFAULT_TEMPLATE (empty: no starter stack).' },
+            template: { type: 'string', example: 'claude-code', description: 'What runs inside (GET /templates). Omit for DEFAULT_TEMPLATE (empty: no starter stack).' },
             cpus: { type: 'number', example: 2, description: 'CPU limit (cores). Default SANDBOX_CPUS; users up to SANDBOX_MAX_CPUS, the admin up to the host.' },
             memory: { type: 'string', example: '4g', description: 'Memory limit (512m, 4g). Default SANDBOX_MEMORY; users up to SANDBOX_MAX_MEMORY, the admin up to the host.' },
             disk: { type: 'string', example: '50g', description: 'Admin only: its disk limit, at least 1g. Default SANDBOX_DISK.' },

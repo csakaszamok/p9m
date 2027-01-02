@@ -49,7 +49,7 @@ wait_api() {
   docker compose ps -a; docker compose logs --tail 40 p9m; api /templates || true
   fail "API not up"
 }
-# The old starter ran Portainer; the description of today's starter names the portainer template, so look at the image
+# The old starter ran Portainer
 has_portainer() { api /templates/starter | grep -q 'portainer/portainer'; }
 
 info "fresh install: release files only"

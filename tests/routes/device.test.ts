@@ -87,7 +87,7 @@ describe('POST /device/code', () => {
     expect((await unknown.json()).error).toMatch(/unknown template/)
     const removed = await ask({ template: 'dind-standard' })
     expect(removed.status).toBe(400)
-    expect((await removed.json()).error).toMatch(/dind-standard was removed: take portainer/)
+    expect((await removed.json()).error).toMatch(/dind-standard was removed: take empty/)
     expect((await ask({ template: 5 })).status).toBe(400)
     expect((await ask({ sandbox: 'shop', template: 'starter' })).status).toBe(400)
     expect((await post(code, 'nope')).status).toBe(400)
