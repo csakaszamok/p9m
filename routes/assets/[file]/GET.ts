@@ -19,6 +19,7 @@ const ASSETS: Record<string, string> = {
   'style.css': 'text/css; charset=utf-8',
   'logo.svg': 'image/svg+xml',
   'terminal.js': 'text/javascript; charset=utf-8',
+  'speak.js': 'text/javascript; charset=utf-8',
   'logs.js': 'text/javascript; charset=utf-8',
   'panel.js': 'text/javascript; charset=utf-8',
   'shell.js': 'text/javascript; charset=utf-8',

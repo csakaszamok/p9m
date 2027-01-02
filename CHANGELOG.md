@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **The browser terminal can read Claude's questions aloud:** choose a voice in its top bar. It is silent until you do. See [Claude's questions, read aloud](docs/shell-and-logs.md#claudes-questions-read-aloud).
+
 ### Changed
 
 - **A new sandbox is there within seconds, also with Claude Code in it:** the New dialog no longer waits until the template's images are downloaded and unpacked, which can take minutes. The sandbox can be used at once, and its page says what is still on its way, and since when. It does not fall asleep meanwhile, and goes on after a restart of Purgatorium. In the API this is `stack_in_background: true`; without it a create waits, as before.

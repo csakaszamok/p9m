@@ -45,8 +45,9 @@ ${faviconTag()}
 </head><body class="terminal-page" data-sandbox="${escapeHtml(name)}"${container ? ` data-container="${escapeHtml(container)}"` : ''}${resume ? ` data-resume="${escapeHtml(resume.resume)}" data-dir="${escapeHtml(resume.dir)}"` : ''}>
 <header class="topbar"><span class="brand">${logoImg(20)}${short}</span>
 <span class="muted" data-term-status>connecting…</span><button class="link" data-term-reconnect hidden>Reconnect</button>
+<select data-term-voice aria-label="Read Claude's questions aloud" title="Claude's questions, read aloud by this browser" hidden></select>
 <small class="muted" data-term-copy>Selecting copies; hold Shift where a program takes the mouse</small></header>
 <div data-term></div>
-<script src="/assets/xterm.js"></script><script src="/assets/addon-fit.js"></script><script src="/assets/terminal.js"></script><script src="/assets/idle.js" defer></script>
+<script src="/assets/xterm.js"></script><script src="/assets/addon-fit.js"></script><script src="/assets/terminal.js"></script><script src="/assets/speak.js"></script><script src="/assets/idle.js" defer></script>
 </body></html>`)
 })

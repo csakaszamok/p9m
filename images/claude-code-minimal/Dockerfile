@@ -13,6 +13,11 @@ RUN apt-get update \
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+# What Claude asks goes to the terminal it runs in, which can read it aloud (ui/speak.js)
+# (the folder first: --chmod would take its x bits too)
+RUN mkdir -p /etc/claude-code/managed-settings.d
+COPY --chmod=755 says/p9m-says /usr/local/bin/p9m-says
+COPY --chmod=644 says/50-p9m.json /etc/claude-code/managed-settings.d/50-p9m.json
 USER agent
 WORKDIR /home/agent/workspace
 # The Claude Code version: the weekly workflow (.github/workflows/claude-code-images.yml) passes the exact one it
