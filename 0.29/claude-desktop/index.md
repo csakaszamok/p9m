@@ -96,7 +96,7 @@ The container is not among the sandbox's apps in the console. Removing it (`dock
 
 `/login` in a sandbox (in its terminal, for example) stores your Claude login in `~/.claude/.credentials.json` there, with a token that renews it. It stays through sleep and upgrades, and everything that runs in the sandbox can read it: the agent, the packages it installs, the containers it starts.
 
-Purgatorium looks for such a login in the `p9m-claude-code` container and in one named `claude` (`/p9m:teleport` and the `claude-code` templates), about once a minute while the sandbox runs and someone looks at it. The check runs in the sandbox and answers only yes or no; the login itself never reaches Purgatorium. When there is one:
+Purgatorium looks for such a login in the `p9m-claude-code` container and in one named `claude` (`/p9m:teleport` and the `claude-code` template), about once a minute while the sandbox runs and someone looks at it. The check runs in the sandbox and answers only yes or no; the login itself never reaches Purgatorium. When there is one:
 
 - The sandbox's panel in the console (the admin's, and the owner's where [users may use it](https://csakaszamok.github.io/p9m/0.29/web-ui/#the-console-for-users)) says so, and **Remove…** deletes the file. Asleep, it shows what the last check found.
 - `claude_login` in the sandbox's details (`GET /sandboxes/:name`, or `get_sandbox` from Claude Code) says it to the owner too, and `DELETE /sandboxes/:name/claude-login` removes it ([API](https://csakaszamok.github.io/p9m/0.29/api/index.md)).

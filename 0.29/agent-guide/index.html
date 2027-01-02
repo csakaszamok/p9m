@@ -2411,7 +2411,7 @@
 <li>the <strong>Purgatorium API</strong>, with the user's personal access token, to find the sandbox, wake it and get its Docker client certificates;</li>
 <li>the sandbox's <strong>Docker daemon</strong>, with the plain <code>docker</code> command line, to deploy, build and update.</li>
 </ul>
-<p>An agent with MCP can make the Purgatorium API calls as tools instead: see <a href="../mcp/">MCP</a>. A sandbox made from the <code>portainer</code> template also has a Portainer API: see <a href="#with-portainer">With Portainer</a> at the end.</p>
+<p>An agent with MCP can make the Purgatorium API calls as tools instead: see <a href="../mcp/">MCP</a>. A sandbox with Portainer in it also has its API: see <a href="#with-portainer">With Portainer</a> at the end.</p>
 <h2 id="what-the-user-gives-the-agent">What the user gives the agent<a class="headerlink" href="#what-the-user-gives-the-agent" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2524,19 +2524,15 @@ docker<span class="w"> </span>--context<span class="w"> </span>p9m-shop<span cla
 <li><strong>Move the work itself into the sandbox:</strong> with the Claude Code plugin, <code>/p9m:teleport</code> puts the project, its confirmed secrets and the conversation into a <code>claude</code> container next to the apps, to continue there (<a href="../claude-plugin/#continue-in-the-sandbox-p9mteleport">Claude Code plugin</a>).</li>
 </ul>
 <h2 id="with-portainer">With Portainer<a class="headerlink" href="#with-portainer" title="Permanent link">&para;</a></h2>
-<p>A sandbox made from the <code>portainer</code> template (or one with Portainer in its own compose) also has Portainer, which proxies the sandbox's Docker daemon over HTTPS: an agent can deploy through its API without the <code>docker</code> command line. <code>GET /sandboxes/&lt;name&gt;</code> then has:</p>
-<ul>
-<li><code>extras.portainer_url</code>, for example <code>https://shop-portainer.example.com</code> (if its host is not in <code>tunnel_urls</code>, Portainer is published on <code>127.0.0.1</code> and private to the sandbox: ask the user to publish it on all interfaces, <code>9000:9000</code>, in <strong>Starter stack…</strong>);</li>
-<li><code>extras.portainer_password</code> (user <code>admin</code>).</li>
-</ul>
+<p>A sandbox with <a href="../runtimes-templates/#portainer-in-a-sandbox">Portainer in it</a> can also be reached through Portainer, which proxies the sandbox's Docker daemon over HTTPS: an agent can deploy through its API without the <code>docker</code> command line. <code>&lt;portainer_url&gt;</code> is its address among the sandbox's <code>tunnel_urls</code>, for example <code>https://shop-portainer.example.com</code>; the user has its password (user <code>admin</code>). A sandbox made from the old <code>portainer</code> template has both in <code>GET /sandboxes/&lt;name&gt;</code>: <code>extras.portainer_url</code> and <code>extras.portainer_password</code>.</p>
 <p><code>GET &lt;portainer_url&gt;/api/status</code> returning JSON means Portainer is ready (an HTML answer is the waiting page). Portainer traffic wakes an asleep sandbox and keeps it awake.</p>
 <h3 id="sign-in-to-portainer">Sign in to Portainer<a class="headerlink" href="#sign-in-to-portainer" title="Permanent link">&para;</a></h3>
 <p>If <code>p9m.env</code> has <code>P9M_PORTAINER_URL</code> and <code>P9M_PORTAINER_TOKEN</code>, skip the sign-in: use <code>P9M_PORTAINER_URL</code> as <code>&lt;portainer_url&gt;</code> and send <code>X-API-Key: &lt;P9M_PORTAINER_TOKEN&gt;</code> instead of <code>Authorization: Bearer &lt;jwt&gt;</code> on every Portainer call below. (A line <code># Portainer: not included (…)</code> says why there is none; then sign in as below, or use the Docker command line, <a href="#2-connect-the-docker-command-line">2</a>.)</p>
-<p>Otherwise sign in with <code>extras.portainer_password</code>:</p>
+<p>Otherwise sign in with its password:</p>
 <div class="highlight"><pre><span></span><code><span class="err">POST &lt;portainer_url&gt;/api/auth</span>
 <span class="err">Content-Type: application/json</span>
 
-<span class="err">{"username": "admin", "password": "&lt;extras.portainer_password&gt;"}</span>
+<span class="err">{"username": "admin", "password": "&lt;password&gt;"}</span>
 </code></pre></div>
 <p>The answer is <code>{"jwt": "…"}</code>. Send <code>Authorization: Bearer &lt;jwt&gt;</code> on every Portainer call below.</p>
 <p>Then find the environment (endpoint) ID. It is the sandbox's Docker daemon, usually <code>1</code>:</p>

@@ -1077,6 +1077,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-used-to-be-a-template" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What used to be a template
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What used to be a template">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#portainer-in-a-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Portainer in a sandbox
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ecc-in-claude-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ECC in Claude Code
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-a-template" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2199,6 +2238,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-used-to-be-a-template" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What used to be a template
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What used to be a template">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#portainer-in-a-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Portainer in a sandbox
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ecc-in-claude-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ECC in Claude Code
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-a-template" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2274,28 +2352,8 @@
 </thead>
 <tbody>
 <tr>
-<td><code>starter</code></td>
-<td>a hello app; deploy yours with <code>docker</code>, SSH or an agent</td>
-</tr>
-<tr>
-<td><code>portainer</code></td>
-<td>the same with Portainer, a web UI for the sandbox's Docker (its address and password in the API and the panel; it runs with <code>-H unix:///var/run/docker.sock</code>, so its environment exists from the start)</td>
-</tr>
-<tr>
 <td><code>claude-code</code></td>
-<td>Claude Code in Docker Sandboxes' (<code>sbx</code>) image, <code>docker/sandbox-templates</code> (its <code>claude-code</code> one), next to the sandbox's own Docker, and a hello app: open the sandbox's terminal in the <code>claude</code> container and run <code>claude</code>; it builds and runs with <code>docker compose</code>, and what it publishes gets an address. Its home directory is a volume (the sign-in and <code>~/workspace</code> survive sleep). Claude <a href="../shell-and-logs/#work-that-goes-on-with-the-tab-closed">works on with the browser closed</a>, as in the two below; this image has no <code>tmux</code> and gets it in the first minute or so after the container starts, where the sandbox may reach Ubuntu's package servers. The image is large: about 5 GB of disk per sandbox</td>
-</tr>
-<tr>
-<td><code>claude-code-minimal</code></td>
-<td>the same, slim: <code>ghcr.io/csakaszamok/p9m-claude-code-minimal</code> (built from <code>images/claude-code-minimal</code>, refreshed weekly when a new Claude Code is out, or by hand from the repository's Actions tab; <code>:cc-&lt;Claude Code version&gt;</code> pins one build) has Claude Code, the Docker CLI with compose and buildx, git and little else, about 1.5 GB of disk per sandbox. The agent builds and runs the apps in containers, so it needs no toolchains of its own</td>
-</tr>
-<tr>
-<td><code>claude-code-ecc</code></td>
-<td>the slim one with <a href="https://github.com/affaan-m/ECC">ECC</a> installed into Claude Code as the <code>ecc@ecc</code> plugin (pinned to a release): agents, skills and hooks for a plan → test → review workflow, Node.js and Python for its hooks. For trying ECC out: it adds about 31k tokens of context to every session, and its gate asks Claude to state the request before the first shell command of a session. <code>ghcr.io/csakaszamok/p9m-claude-code-ecc</code>, built from <code>images/claude-code-ecc</code> on the slim one, refreshed with it; about 2 GB of disk per sandbox</td>
-</tr>
-<tr>
-<td><code>tcp-demo</code></td>
-<td>a demo of <a href="../networking/#tls-tcp-addresses">TLS TCP addresses</a>: Postgres, Redis, SSH and pgweb</td>
+<td>Claude Code next to the sandbox's own Docker, and a hello app: open the sandbox's terminal in the <code>claude</code> container and run <code>claude</code>; it builds and runs with <code>docker compose</code>, and what it publishes gets an address. Its home directory is a volume (the sign-in and <code>~/workspace</code> survive sleep). Claude <a href="../shell-and-logs/#work-that-goes-on-with-the-tab-closed">works on with the browser closed</a>. The image, <code>ghcr.io/csakaszamok/p9m-claude-code-minimal</code> (built from <code>images/claude-code-minimal</code>, refreshed weekly when a new Claude Code is out; <code>:cc-&lt;Claude Code version&gt;</code> pins one build), has Claude Code, the Docker CLI with compose and buildx, git and little else: a download of about 290 MB, and about 1.5 GB of disk per sandbox. The agent builds and runs the apps in containers, so it needs no toolchains of its own</td>
 </tr>
 <tr>
 <td><code>empty</code> (default)</td>
@@ -2303,6 +2361,7 @@
 </tr>
 </tbody>
 </table>
+<p>Two more are not listed: <code>starter</code>, a hello app for Purgatorium's own tests, which a create can still name, and <code>workspace</code>, for <a href="../local-folder/">a folder of your computer</a>.</p>
 <p>All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, <code>docker_data</code> volume, archive on delete). The sysbox image runs plain <code>dockerd</code>, so its TLS listener is configured through the runtime's <code>daemon_json</code> field, which Purgatorium merges into the generated <code>daemon.json</code>; the <code>gvisor</code> and <code>kata</code> images run Docker's dind entrypoint, which sets up TLS and the 2376 listener from <code>/certs</code> itself. Of the Docker runtimes, only <code>sysbox</code>, <code>gvisor</code> and <code>kata</code> belong on a server. Unless <code>ALLOWED_RUNTIMES</code> says otherwise, <code>sysbox</code>, <code>sysbox-vm</code>, <code>gvisor</code> and <code>qemu</code> are allowed; <code>qemu</code> only on the host it is for, Docker Desktop on Windows, and <code>gvisor</code> only runs where it is set up (on a Linux server without it the list and the form leave it out) (see <a href="../security/">Security</a>).</p>
 <p><strong>The <code>kata</code> runtime</strong> (beta, <code>runtimes/kata.yaml</code>) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image <code>ghcr.io/csakaszamok/foxglove:0.16.0-kata</code>. Things that differ from <code>sysbox</code>:</p>
 <ul>
@@ -2339,7 +2398,6 @@
 <li><strong>3000 processes and threads per container</strong> in the sandbox. Containers started by another <code>runc</code> than the image's (a <code>docker buildx create</code> builder, Docker-in-Docker, kind or k3s in an inner container) have no limit of ours.</li>
 <li><strong>A program that eats all the memory in an inner container restarts the whole sandbox.</strong></li>
 <li><strong>A program that needs a system call gVisor does not have fails.</strong> gVisor's list: <a href="https://gvisor.dev/docs/user_guide/compatibility/linux/amd64/">supported system calls</a>.</li>
-<li><strong>The <code>claude-code</code> templates have not been tried on gVisor yet.</strong></li>
 </ul>
 <h2 id="the-sysbox-vm-runtime-vm-no-docker">The <code>sysbox-vm</code> runtime (VM (no Docker))<a class="headerlink" href="#the-sysbox-vm-runtime-vm-no-docker" title="Permanent link">&para;</a></h2>
 <p>A <code>sysbox-vm</code> sandbox (<code>runtimes/sysbox-vm.yaml</code>, the image <code>ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm</code>) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a <code>sysbox</code> sandbox is. Use it like a small VM: log in as root over SSH (<code>&lt;sandbox&gt;-shell-tcp</code>, <a href="../shell-and-logs/">Shell and logs</a>), <code>apt install</code> what you need, run your apps as systemd services.</p>
@@ -2413,15 +2471,62 @@ cp<span class="w"> </span>my-runtime.yaml<span class="w"> </span>runtimes/<span 
 <li>A sandbox keeps the capabilities it was created with (<code>p9m.docker</code> and <code>p9m.apps</code> on its sandbox container). Editing or removing the runtime file later does not change an existing sandbox; a sandbox made before capabilities existed is a Docker sandbox.</li>
 <li>On a runtime with <code>docker: false</code>, a sandbox can only be made from a template without services (<code>empty</code>), and the routes that need its Docker (Docker keys, export, project link, containers, volumes, the log stream, Claude Code) answer 409 <code>this sandbox runs no Docker</code>. No runtime shipped with Purgatorium has <code>docker: false</code> yet.</li>
 </ul>
+<h2 id="what-used-to-be-a-template">What used to be a template<a class="headerlink" href="#what-used-to-be-a-template" title="Permanent link">&para;</a></h2>
+<p>Up to 0.29.17 there were more templates. A sandbox made from one works on as it is, and its backups and copies stay good. For a new one:</p>
+<table>
+<thead>
+<tr>
+<th>Template</th>
+<th>Now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>claude-code-minimal</code></td>
+<td>it is <code>claude-code</code> now</td>
+</tr>
+<tr>
+<td><code>claude-code</code></td>
+<td>the same name, with the slim image; the large one (Docker Sandboxes' image, about 5 GB per sandbox) is no longer used</td>
+</tr>
+<tr>
+<td><code>claude-code-ecc</code></td>
+<td><code>claude-code</code>, then <a href="#ecc-in-claude-code">ECC in it</a></td>
+</tr>
+<tr>
+<td><code>portainer</code></td>
+<td><code>empty</code>, then <a href="#portainer-in-a-sandbox">Portainer in it</a></td>
+</tr>
+<tr>
+<td><code>tcp-demo</code></td>
+<td><code>empty</code>, then <a href="../networking/#tls-tcp-addresses">the example</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="portainer-in-a-sandbox">Portainer in a sandbox<a class="headerlink" href="#portainer-in-a-sandbox" title="Permanent link">&para;</a></h3>
+<p><a href="../examples/portainer/compose.yaml"><code>docs/examples/portainer/compose.yaml</code></a> is a web UI for the sandbox's own Docker. In the sandbox's terminal, with a password of 12 characters or more:</p>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/portainer<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>~/portainer
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/csakaszamok/p9m/v&lt;version&gt;/docs/examples/portainer/compose.yaml
+<span class="nb">read</span><span class="w"> </span>-rsp<span class="w"> </span><span class="s1">'Password: '</span><span class="w"> </span>PORTAINER_PASSWORD<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">export</span><span class="w"> </span>PORTAINER_PASSWORD
+docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</code></pre></div>
+<p>It is at <code>https://&lt;sandbox&gt;-portainer.&lt;domain&gt;</code>, user <code>admin</code>. The password counts at the first start only; change it in Portainer later.</p>
+<h3 id="ecc-in-claude-code">ECC in Claude Code<a class="headerlink" href="#ecc-in-claude-code" title="Permanent link">&para;</a></h3>
+<p><a href="https://github.com/affaan-m/ECC">ECC</a> adds agents, skills and hooks for a plan → test → review workflow to Claude Code. It also adds about 31k tokens of context to every session. In the terminal of the <code>claude</code> container:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>apt-get<span class="w"> </span>update<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>--no-install-recommends<span class="w"> </span>nodejs<span class="w"> </span>npm<span class="w"> </span>python3
+git<span class="w"> </span>clone<span class="w"> </span>--depth<span class="w"> </span><span class="m">1</span><span class="w"> </span>--branch<span class="w"> </span>v2.2.3<span class="w"> </span>https://github.com/affaan-m/ECC<span class="w"> </span>~/.ecc
+claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>add<span class="w"> </span>~/.ecc<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>claude<span class="w"> </span>plugin<span class="w"> </span>install<span class="w"> </span>ecc@ecc
+</code></pre></div>
+<p>The plugin is in the home directory and stays; Node.js and Python, which its hooks run on, are in the container, so install them again when it is made anew.</p>
 <h2 id="adding-a-template">Adding a template<a class="headerlink" href="#adding-a-template" title="Permanent link">&para;</a></h2>
 <p><strong>Templates</strong> are directories, <code>templates/&lt;name&gt;/</code>:</p>
 <ul>
 <li><code>compose.yaml</code> (required): the stack deployed into the sandbox's own Docker on creation, a plain compose file. The shipped ones name each image by its version and digest (<code>postgres:16.16-alpine@sha256:…</code>), so a tag moved by somebody else changes nothing in new sandboxes; only <a href="../verify/#an-image">our own Claude Code images</a> follow <code>:latest</code>. Do the same in yours.</li>
-<li><code>template.yaml</code> (optional, every field optional): <code>description</code> (default: the directory name), <code>before_script</code> (JavaScript run on create; what it returns becomes <code>${variables}</code> for both compose files and the sandbox's <code>extras</code>, e.g. a generated password), <code>idle_timeout</code> (Go duration, default <code>30m</code>: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), <code>deep_sleep_after</code> (default <code>7d</code>), <code>inner_project_name</code> (default <code>inner</code>), <code>arch</code> (a list of <code>amd64</code> and <code>arm64</code>: the processors its images are made for, when not for both; on another one a create with it is refused, and the form says so, instead of starting them emulated), <code>needs_mount</code> (a path in the sandbox, e.g. <code>/mnt/workspace</code>: its stack needs a <a href="../web-ui/#host-folders">host folder</a> there, so only the admin's <code>POST /sandboxes</code> with that folder in <code>mounts</code> makes one, and it is not listed; a copy and a restored sandbox come without the folder, which the admin then mounts again).</li>
+<li><code>template.yaml</code> (optional, every field optional): <code>description</code> (default: the directory name), <code>before_script</code> (JavaScript run on create; what it returns becomes <code>${variables}</code> for both compose files and the sandbox's <code>extras</code>, e.g. a generated password), <code>idle_timeout</code> (Go duration, default <code>30m</code>: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), <code>deep_sleep_after</code> (default <code>7d</code>), <code>inner_project_name</code> (default <code>inner</code>), <code>arch</code> (a list of <code>amd64</code> and <code>arm64</code>: the processors its images are made for, when not for both; on another one a create with it is refused, and the form says so, instead of starting them emulated), <code>hidden</code> (<code>true</code>: left out of the list and the form; a create that names it works), <code>needs_mount</code> (a path in the sandbox, e.g. <code>/mnt/workspace</code>: its stack needs a <a href="../web-ui/#host-folders">host folder</a> there, so only the admin's <code>POST /sandboxes</code> with that folder in <code>mounts</code> makes one, and it is not listed; a copy and a restored sandbox come without the folder, which the admin then mounts again).</li>
 </ul>
 <p>A new template is a new directory; it shows up in <code>GET /templates</code> and the form without a restart. In both files Purgatorium fills in <code>${name}</code>, <code>${raw_name}</code>, <code>${host_domain}</code> (the domain of the sandbox's addresses: <code>APPS_DOMAIN</code>, or <code>HOST_DOMAIN</code> without it), <code>${template_name}</code>, <code>${runtime_name}</code> and whatever <code>before_script</code> returned; any other <code>${…}</code> is left for docker compose (write <code>$$</code> for a literal <code>$</code>). Publish a port on all interfaces (<code>"5432:5432"</code>) to give it a link, and add <code>p9m.tcp: "true"</code> for a <a href="../networking/#tls-tcp-addresses">TLS TCP address</a> (a public app has one anyway); a port on <code>127.0.0.1</code> stays private to the sandbox; a <code>p9m.connect.user</code> label puts its login into the <strong>Connect…</strong> commands. Pass passwords through variables whose name contains <code>PASSWORD</code> (or <code>TOKEN</code>, <code>SECRET</code>, <code>KEY</code>): <strong>Starter stack…</strong> masks those.</p>
 <p><strong>Removing a template</strong> changes nothing for the sandboxes made from it: they run from their own files. A backup or a copy of one can be made into a new sandbox only while the server has the template, so keep the directory of one of yours as long as you have such backups. For the ones Purgatorium itself removes it knows the names (<code>services/retiredTemplates.ts</code>): their backups and copies stay good.</p>
-<p><strong>A template is only the start.</strong> The <strong>New sandbox</strong> dialog shows the chosen template's starter stack, read-only: a sandbox starts with it as it is, and it cannot be changed, neither at the create (the API refuses a <code>compose</code> text) nor later. Your own apps, Claude Code added to a sandbox made from <code>starter</code>, anything else, go in afterwards like every app: through the sandbox's Docker, with <code>docker</code>, SSH or an agent (<a href="../agent-guide/">Purgatorium for agents</a>). Sandboxes created from an edited compose text before 0.17 keep it and still show "(edited)". <code>docker compose</code> runs in the sandbox itself, on the sandbox's own Docker, with the file at <code>/inner/docker-compose.yml</code>: whatever the file makes it read, build or run (<code>build</code>, <code>env_file</code>, <code>include</code>, <code>secrets</code> from a <code>file</code>…) is the sandbox's, never the Purgatorium server's. <code>build</code> contexts and other relative paths are under <code>/inner</code>. The CLI gets an empty environment, so an unknown <code>${VAR}</code> is empty.</p>
+<p><strong>A template is only the start.</strong> The <strong>New sandbox</strong> dialog shows the chosen template's starter stack, read-only: a sandbox starts with it as it is, and it cannot be changed, neither at the create (the API refuses a <code>compose</code> text) nor later. Your own apps, Claude Code added to a sandbox made from <code>empty</code>, anything else, go in afterwards like every app: through the sandbox's Docker, with <code>docker</code>, SSH or an agent (<a href="../agent-guide/">Purgatorium for agents</a>). Sandboxes created from an edited compose text before 0.17 keep it and still show "(edited)". <code>docker compose</code> runs in the sandbox itself, on the sandbox's own Docker, with the file at <code>/inner/docker-compose.yml</code>: whatever the file makes it read, build or run (<code>build</code>, <code>env_file</code>, <code>include</code>, <code>secrets</code> from a <code>file</code>…) is the sandbox's, never the Purgatorium server's. <code>build</code> contexts and other relative paths are under <code>/inner</code>. The CLI gets an empty environment, so an unknown <code>${VAR}</code> is empty.</p>
 
 
 

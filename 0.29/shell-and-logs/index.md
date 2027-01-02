@@ -45,7 +45,7 @@ Users have this terminal too, for their own sandboxes only, without the rest of 
 
 ### Work that goes on with the tab closed
 
-In the `claude` container of the Claude Code templates, closing the tab ends nothing: Claude works on, and the next **Terminal** comes back to it, with the lines from before (the last 2000). Two tabs show the same terminal. Typing `exit` ends it.
+In the `claude` container of the `claude-code` template, closing the tab ends nothing: Claude works on, and the next **Terminal** comes back to it, with the lines from before (the last 2000). Two tabs show the same terminal. Typing `exit` ends it.
 
 While something works there, the sandbox stays awake too, for at most 12 hours after the last terminal was closed (`SANDBOX_WORK_AWAKE`, [Settings](https://csakaszamok.github.io/p9m/0.29/configuration/index.md)); then, or once the work is done, its usual idle time runs and it falls asleep. Sleep ends what runs in the terminal; the conversation is kept (`claude --continue`).
 

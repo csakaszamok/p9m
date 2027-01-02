@@ -23,7 +23,7 @@ Users get their tokens from Claude Code: each `/p9m:init` approval makes one for
 
 A token can also be limited to one sandbox (**Access** in the dialog, or **Token for this sandbox…** on a sandbox panel's **Access** tab). Such a token lists and opens only that sandbox, and can start, stop and restart it and change its sleep times; it cannot create or delete sandboxes or manage tokens (403), and any other sandbox answers 404. Deleting the sandbox leaves the token in place: if you restore the sandbox, it works again.
 
-With such a token an agent can deploy and update apps in the user's sandbox: the Purgatorium API gives it the sandbox's Docker client certificates, and the `docker` command line reaches the sandbox's own Docker daemon (or, in a sandbox from the `portainer` template, the Portainer API). Step by step: [agent guide](https://csakaszamok.github.io/p9m/0.29/agent-guide/index.md).
+With such a token an agent can deploy and update apps in the user's sandbox: the Purgatorium API gives it the sandbox's Docker client certificates, and the `docker` command line reaches the sandbox's own Docker daemon (or, in a sandbox with Portainer, its API). Step by step: [agent guide](https://csakaszamok.github.io/p9m/0.29/agent-guide/index.md).
 
 ## Layout
 

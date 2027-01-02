@@ -2140,7 +2140,7 @@
 <ul>
 <li><strong>Its own Docker daemon</strong> (Docker-in-Docker; see <a href="security/">Security</a> for what that does and does not isolate)</li>
 <li><strong>Access for agents and people</strong> — the <code>docker</code> command line straight to the sandbox's daemon, SSH, a browser terminal, an <a href="mcp/">MCP server</a>; a token limited to the sandbox is enough for an agent to deploy, build and update (<a href="agent-guide/">agent guide</a>)</li>
-<li><strong>Portainer UI</strong> if you want one — the <code>portainer</code> template adds it, with generated credentials</li>
+<li><strong>Portainer UI</strong> if you want one — <a href="runtimes-templates/#portainer-in-a-sandbox">one compose file</a> adds it</li>
 <li><strong>FRP tunnel</strong> — public URLs for services running inside the sandbox</li>
 <li><strong>Sleeps when idle</strong> — after <code>idle_timeout</code> without HTTP traffic the sandbox is stopped; the next request wakes it (<a href="https://github.com/sablierapp/sablier">Sablier</a>)</li>
 <li><strong>Nothing is ever destroyed automatically</strong> — an explicit delete archives the sandbox (config + data) instead of discarding it</li>

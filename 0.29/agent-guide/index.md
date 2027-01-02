@@ -7,7 +7,7 @@ Every sandbox has its own Docker daemon. The agent works with:
 - the **Purgatorium API**, with the user's personal access token, to find the sandbox, wake it and get its Docker client certificates;
 - the sandbox's **Docker daemon**, with the plain `docker` command line, to deploy, build and update.
 
-An agent with MCP can make the Purgatorium API calls as tools instead: see [MCP](https://csakaszamok.github.io/p9m/0.29/mcp/index.md). A sandbox made from the `portainer` template also has a Portainer API: see [With Portainer](#with-portainer) at the end.
+An agent with MCP can make the Purgatorium API calls as tools instead: see [MCP](https://csakaszamok.github.io/p9m/0.29/mcp/index.md). A sandbox with Portainer in it also has its API: see [With Portainer](#with-portainer) at the end.
 
 ## What the user gives the agent
 
@@ -145,10 +145,7 @@ docker --context p9m-shop push registry.example.com/shop/web:3
 
 ## With Portainer
 
-A sandbox made from the `portainer` template (or one with Portainer in its own compose) also has Portainer, which proxies the sandbox's Docker daemon over HTTPS: an agent can deploy through its API without the `docker` command line. `GET /sandboxes/<name>` then has:
-
-- `extras.portainer_url`, for example `https://shop-portainer.example.com` (if its host is not in `tunnel_urls`, Portainer is published on `127.0.0.1` and private to the sandbox: ask the user to publish it on all interfaces, `9000:9000`, in **Starter stack…**);
-- `extras.portainer_password` (user `admin`).
+A sandbox with [Portainer in it](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#portainer-in-a-sandbox) can also be reached through Portainer, which proxies the sandbox's Docker daemon over HTTPS: an agent can deploy through its API without the `docker` command line. `<portainer_url>` is its address among the sandbox's `tunnel_urls`, for example `https://shop-portainer.example.com`; the user has its password (user `admin`). A sandbox made from the old `portainer` template has both in `GET /sandboxes/<name>`: `extras.portainer_url` and `extras.portainer_password`.
 
 `GET <portainer_url>/api/status` returning JSON means Portainer is ready (an HTML answer is the waiting page). Portainer traffic wakes an asleep sandbox and keeps it awake.
 
@@ -156,13 +153,13 @@ A sandbox made from the `portainer` template (or one with Portainer in its own c
 
 If `p9m.env` has `P9M_PORTAINER_URL` and `P9M_PORTAINER_TOKEN`, skip the sign-in: use `P9M_PORTAINER_URL` as `<portainer_url>` and send `X-API-Key: <P9M_PORTAINER_TOKEN>` instead of `Authorization: Bearer <jwt>` on every Portainer call below. (A line `# Portainer: not included (…)` says why there is none; then sign in as below, or use the Docker command line, [2](#2-connect-the-docker-command-line).)
 
-Otherwise sign in with `extras.portainer_password`:
+Otherwise sign in with its password:
 
 ```
 POST <portainer_url>/api/auth
 Content-Type: application/json
 
-{"username": "admin", "password": "<extras.portainer_password>"}
+{"username": "admin", "password": "<password>"}
 ```
 
 The answer is `{"jwt": "…"}`. Send `Authorization: Bearer <jwt>` on every Portainer call below.

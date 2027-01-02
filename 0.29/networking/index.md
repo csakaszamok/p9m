@@ -116,7 +116,16 @@ services:
 
 Traefik passes these names through to Purgatorium's TCP gateway, `p9m-gateway`, which terminates TLS (with `certs/tls.crt`, or a self-signed `*.<domain>` kept in `data/`), has the sandbox woken if needed and connects to the sandbox's frps over `traefik-net` (the port's tcp proxy, through the tunnel to the sandbox). There is no extra authentication: the service's own login protects it. Only in the [strict mode](https://csakaszamok.github.io/p9m/0.29/security/#strict-tcp) of the client certificates does `p9m-gateway` ask for one first: the sandbox owner's, an admin's, or one for a program in that sandbox. **Connect…** then has it in the commands (`-cert ~/client.pem` for `openssl`, `sslcert` and `sslkey` for `psql`). A restart of the web service (`p9m`) ends none of these connections; until it is back, new ones do not get in. Traffic on these addresses does not keep a sandbox awake, except on its own SSH (`<name>-shell-tcp`, [Sleep and wake](https://csakaszamok.github.io/p9m/0.29/sleep-wake/index.md)): without web traffic the sandbox sleeps after its idle timeout even with an open TCP connection, which then drops; the next connection wakes it. Right after a wake the service itself may still be starting (Postgres answers `the database system is starting up`), so let the client retry. The details panel lists the addresses with ready-made commands (**Connect…**), picked by the container's own port (5432 Postgres, 6379 Redis, 22 or 2222 SSH; anything else gets the generic TLS recipe). A `p9m.connect.user` label on the container puts its login into those commands. The API gives the same as `tcp_addresses` (`address`, `port`, `user`) next to `tcp_urls`.
 
-The `tcp-demo` template (on any runtime) shows it end to end. Its starter stack has a Postgres with a sample `orders` table (`<name>-db-tcp`), a Redis (`<name>-redis-tcp`), an SSH server with the user `demo` (`<name>-ssh-tcp`) and pgweb in the browser (`https://<name>-pgweb.<domain>`, user `demo`), all behind one generated password (**Demo password** in the details panel and in **Connect…**). Insert a row with psql and it shows up in pgweb:
+[`docs/examples/tcp-demo/compose.yaml`](https://csakaszamok.github.io/p9m/0.29/examples/tcp-demo/compose.yaml) shows it end to end: a Postgres with a sample `orders` table (`<name>-db-tcp`), a Redis (`<name>-redis-tcp`), an SSH server with the user `demo` (`<name>-ssh-tcp`) and pgweb in the browser (`https://<name>-pgweb.<domain>`, user `demo`), all behind one password of yours. In the terminal of an `empty` sandbox:
+
+```
+mkdir -p ~/tcp-demo && cd ~/tcp-demo
+curl -fsSLO https://raw.githubusercontent.com/csakaszamok/p9m/v<version>/docs/examples/tcp-demo/compose.yaml
+read -rsp 'Password: ' DEMO_PASSWORD && export DEMO_PASSWORD
+docker compose up -d
+```
+
+Insert a row with psql and it shows up in pgweb:
 
 ```
 psql "host=<name>-db-tcp.<domain> port=443 sslmode=require user=postgres dbname=postgres" -c "insert into orders (customer, item, amount) values ('me', 'espresso', 3)"
