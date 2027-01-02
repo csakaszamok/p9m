@@ -105,6 +105,7 @@ describe('pages', () => {
     const html = await page.text()
     expect(html).toContain('/assets/xterm.js')
     expect(html).toContain('/assets/terminal.js')
+    expect(html).toMatch(/<select data-term-voice [^>]*hidden>/)
     expect(html).toContain('data-sandbox="p9m-mine"')
     // How to copy: a program that uses the mouse (Claude Code) takes the selecting unless Shift is held
     expect(html).toContain('Selecting copies; hold Shift where a program takes the mouse')
@@ -211,7 +212,7 @@ describe('pages', () => {
   })
 
   it('serves the vendored xterm files and the terminal script', async () => {
-    for (const f of ['xterm.js', 'xterm.css', 'addon-fit.js', 'terminal.js', 'idle.js']) expect((await asset(r(`/assets/${f}`))).status, f).toBe(200)
+    for (const f of ['xterm.js', 'xterm.css', 'addon-fit.js', 'terminal.js', 'speak.js', 'idle.js']) expect((await asset(r(`/assets/${f}`))).status, f).toBe(200)
   })
 
   it('renders the SSH keys page, linked from the header', async () => {

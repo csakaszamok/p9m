@@ -1,0 +1,12 @@
+#!/bin/sh
+# A Claude Code hook (50-p9m.json): hands what Claude asks its user to the terminal it runs in, as a notification
+# (OSC 777), which Purgatorium's browser terminal can read aloud. Never in Claude's way: no answer on any fault.
+jq -c '
+  def plain: gsub("```[\\s\\S]*?```"; " ") | gsub("\\[(?<t>[^\\]]*)\\]\\([^)]*\\)"; "\(.t)") | gsub("[*`#>|]|[[:cntrl:]]"; " ") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ");
+  # The last paragraph that asks something, of a message that ends in a question or close to it
+  def asked: [splits("\\n\\s*\\n") | select(test("\\S"))] | .[-2:] | map(select(test("\\?"))) | last // empty;
+  (if .hook_event_name == "Stop" then (.last_assistant_message // "") | asked
+   elif .hook_event_name == "PreToolUse" then [.tool_input.questions[]?.question] | join(" ")
+   else .message // "" end) | plain | select(. != "")
+  | {terminalSequence: ("\u001b]777;notify;Claude;" + .[0:400] + "\u0007")}' 2>/dev/null
+exit 0
