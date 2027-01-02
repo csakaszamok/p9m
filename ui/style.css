@@ -124,7 +124,8 @@ body.rail-collapsed .rail-item span, body.rail-collapsed .rail-sec { display: no
 .account-link:hover, .account-menu .who:hover { background: var(--hover) }
 .who { margin: 0; color: var(--dim) }
 .who button.link { color: var(--fg-2); font-weight: 400; width: 100%; text-align: left }
-.idle-left { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.idle-left { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap }
+@media (min-width: 1000px) { .idle-left::before { content: 'Sign-out in ' } }
 .idle-left.soon { color: var(--warn) }
 /* Simple | Advanced: Simple hides what is marked adv (it does not restrict anything) */
 body[data-mode="simple"] .adv { display: none !important }

@@ -113,12 +113,23 @@ describe('renderPage: Simple / Advanced', () => {
     expect(initials('root')).toBe('RO')
     expect(initials('')).toBe('?')
   })
+  // Asked for by users: never again only inside a menu (tests/browser/countdown.mjs looks at it in a browser)
+  it('the time left until the sign-out is in the top bar of every page, in both views, outside the account menu', () => {
+    const left = /<span class="idle-left" data-idle-left hidden title="[^"]+"><\/span>/g
+    const views = ['overview', 'mine', 'all', 'archived', 'tokens', 'ssh-keys', 'certificates', 'audit', 'egress'] as const
+    for (const session of [user, admin]) for (const mode of ['simple', 'advanced'] as const) for (const view of views) {
+      setView(session.sub, mode, session.role)
+      const bar = /<header class="appbar">[\s\S]*?<\/header>/.exec(renderPage({ title: 'x', view, session, body: '' }))![0]
+      const shown = bar.replace(/<div class="account-menu"[\s\S]*?<!--\/account-menu-->/, '')
+      expect(shown, 'the menu is cut out').not.toContain('account-menu')
+      expect(shown.match(left), `${session.sub} ${mode} ${view}`).toHaveLength(1)
+    }
+  })
   it('the account menu holds the mode switch, About and Sign out', () => {
     const menu = /<div class="account-menu" data-account-menu hidden>[\s\S]*?<\/div><!--\/account-menu-->/.exec(page(admin))?.[0] ?? ''
     expect(menu).toContain('data-mode-set="simple"')
     expect(menu).toContain('href="/about"')
     expect(menu).toContain('action="/logout"')
-    expect(menu).toContain('data-idle-left')
     // Shown only once the server has said that this browser came with one
     expect(menu).toMatch(/data-certificate-line hidden><\/div>/)
     expect(page(user)).toMatch(/data-certificate-mark aria-haspopup="true" hidden>/)

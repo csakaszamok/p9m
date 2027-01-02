@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **The time left until you are signed out is in the top bar again**, beside the button with your initials. Since 0.21.2 it was only inside that button's menu.
 - **Accented letters in the terminal of the `claude` container:** typed ones are shown right, and Backspace removes them whole. Until now half of one could stay in what you typed. New sandboxes have it.
 
 ## [0.29.17-preview] - 2027-01-02
