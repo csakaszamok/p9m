@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata and gVisor checks
 # one each, and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.29.17-preview/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.29.18-preview/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -780,7 +780,7 @@ if $docker_ok; then
     elif [ -n "$quota_off" ] && [ -e "${P9M_INITRAMFS:-/etc/initramfs-tools}/scripts/local-premount/p9m-disk-quota" ]; then
       hint "project quotas are prepared on ${quota_off#, }, but not on yet" "restart the server; if you have: sudo dmesg | grep p9m-disk-quota says why they are not on"
     elif [ -n "$quota_off" ]; then
-      hint "no project quotas on ${quota_off#, }: a hard disk limit per sandbox needs them, without them SANDBOX_DISK only warns" "as root, in this folder: enable-disk-quota.sh (in scripts/, or https://github.com/csakaszamok/p9m/releases/download/v0.29.17-preview/enable-disk-quota.sh), then restart the server"
+      hint "no project quotas on ${quota_off#, }: a hard disk limit per sandbox needs them, without them SANDBOX_DISK only warns" "as root, in this folder: enable-disk-quota.sh (in scripts/, or https://github.com/csakaszamok/p9m/releases/download/v0.29.18-preview/enable-disk-quota.sh), then restart the server"
     elif [ -n "$quota_on" ]; then
       ok "project quotas are on, for a hard disk limit per sandbox: ${quota_on#, }"
       quota_root=$(env_bare DOCKER_ROOT)
@@ -870,7 +870,7 @@ fi
 # later write; without it 0.25 is told by two folders it makes, or by its folder's mode and group
 if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
   # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
-  this=https://github.com/csakaszamok/p9m/releases/download/v0.29.17-preview/; this=${this%/}; this=${this##*/v}
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.29.18-preview/; this=${this%/}; this=${this##*/v}
   # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
   # Docker Desktop and a remote Docker name one of their own
   ex=''
