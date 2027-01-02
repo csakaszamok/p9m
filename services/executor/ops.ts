@@ -34,6 +34,8 @@ export interface CreateArgs {
   /** None: the executor picks one, as for a sandbox nobody named */
   rawName?: string
   innerStack: boolean
+  /** The create does not wait for that stack (starterStack.ts) */
+  stackInBackground?: boolean
   idleTimeout?: string
   deepSleepAfter?: string
   owner: string

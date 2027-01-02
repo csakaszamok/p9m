@@ -18,7 +18,7 @@ describe('what the New dialog asks for', () => {
   })
   it('only what was changed of the rest', () => {
     expect(body({ idle_timeout: '2h', cpus: '1', memory: '2g', ssh_keys: 'ssh-ed25519 A\r\n\n ssh-ed25519 B ' }, true))
-      .toEqual({ create_inner_stack: true, runtime: 'sysbox', template: 'empty', idle_timeout: '2h', cpus: '1', memory: '2g', ssh_keys: ['ssh-ed25519 A', 'ssh-ed25519 B'] })
+      .toEqual({ create_inner_stack: true, stack_in_background: true, runtime: 'sysbox', template: 'empty', idle_timeout: '2h', cpus: '1', memory: '2g', ssh_keys: ['ssh-ed25519 A', 'ssh-ed25519 B'] })
   })
 })
 

@@ -52,7 +52,11 @@ const containers: Handler<'inner.containers'> = async (_caller, { name }) => as(
 
 const volumes: Handler<'inner.volumes'> = async (_caller, { name }) => as(await forTab('volumes', name))
 
-const inUse: Handler<'inner.inUse'> = async (_caller, { name }) => as(await ask('inUse', name))
+const inUse: Handler<'inner.inUse'> = async (_caller, { name }) => {
+  // Its starter stack is being fetched and unpacked: that is work too
+  if ((await import('../starterStack')).stackUnderWay(name)) return { working: true, open: false }
+  return as(await ask('inUse', name))
+}
 
 const keys: Handler<'inner.keys'> = async (_caller, { name }) => {
   const { hasDocker } = await import('../../capabilities')

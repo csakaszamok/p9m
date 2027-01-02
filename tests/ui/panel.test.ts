@@ -1772,6 +1772,6 @@ describe("a sandbox's title", () => {
     expect(html).not.toContain('<i>Webáruház')
   })
   it('is sent by the New dialog only when typed', () => {
-    expect([P.newSandboxBody({ title: ' Shop ' }, true, {}), P.newSandboxBody({ title: '  ' }, true, {})]).toEqual([{ create_inner_stack: true, title: 'Shop' }, { create_inner_stack: true }])
+    expect([P.newSandboxBody({ title: ' Shop ' }, true, {}), P.newSandboxBody({ title: '  ' }, true, {})]).toEqual([{ create_inner_stack: true, stack_in_background: true, title: 'Shop' }, { create_inner_stack: true, stack_in_background: true }])
   })
 })

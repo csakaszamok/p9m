@@ -381,6 +381,15 @@
       s.status === 'running' ? '<button class="link" data-act="remove-claude-login">Remove…</button>' : 'Start the sandbox to remove it.'}</p>`
   }
 
+  /** What its template brings is not there yet: its create did not wait for it */
+  function stackLine(s, ctx) {
+    const k = s.starter_stack
+    if (!k) return ''
+    if (k.error) return `<p class="error panel-error">What the template ${esc(s.template)} brings did not start: ${esc(k.error)}<br>It is tried again when the sandbox starts next: put it to sleep, then wake it.</p>`
+    if (s.status !== 'running') return `<p class="panel-sub">What the template ${esc(s.template)} brings is not there yet: it goes on when the sandbox wakes.</p>`
+    return `<p class="panel-sub" role="status">⏳ The sandbox is ready. What the template ${esc(s.template)} brings is still being downloaded and unpacked, which can take a few minutes: ${stopwatch(k.began ?? Date.parse(k.since), ctx.now)}</p>`
+  }
+
   function header(s, ctx) {
     const st = s.status
     // Simple: only Sleep or Wake (no Terminal, no Logs)
@@ -404,6 +413,7 @@
       <div class="actions head-actions">${buttons}${lock}</div></div>
       ${line ? `<p class="panel-sub">${line}</p>` : ''}
       ${s.locked ? `<p class="panel-sub">${lockLine(s)}</p>` : ''}
+      ${stackLine(s, ctx)}
       ${claudeLoginNotice(s)}
       ${s.start_error ? `<p class="error panel-error">${esc(s.start_error)}</p>` : ''}
       ${s.not_moved ? `<p class="error panel-error">${esc(s.not_moved)}</p>` : ''}`
@@ -433,7 +443,7 @@
     if (!rows.length) return (stale || (declared ? '<p class="muted">No apps yet — declare the port an app listens on below to get a link.</p>'
       : '<p class="muted">No apps yet — publish a port on all interfaces (e.g. 8080:8080) to get a link.</p>')) + ports + agent
     const mark = a => a === true ? ' <span class="ok" title="answering">✓</span><span class="sr-only">answering</span>'
-      : a === false && s.starting ? ' <span class="muted" title="starting">⏳</span><span class="sr-only">starting</span>'
+      : a === false && (s.starting || (s.starter_stack && !s.starter_stack.error)) ? ' <span class="muted" title="starting">⏳</span><span class="sr-only">starting</span>'
       : a === false ? ' <span class="warn" title="not answering">⚠</span><span class="sr-only">not answering</span>' : ''
     const hub = s.hub || { published: [], unlinked: [] }
     const onHub = r => r.url && hub.published.includes(r.url)
@@ -1180,13 +1190,14 @@
    * kept alive moves stops_at on every request), the CPU, memory and disk use, when the Claude login was looked for. Only whether
    * there is a countdown counts: the countdown itself is moved in place (app.js showPanel).
    */
-  const panelKey = s => JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined,
+  const panelKey = s => JSON.stringify({ ...s, starter_stack: s.starter_stack && { since: s.starter_stack.since, error: s.starter_stack.error }, stops_in: undefined, deep_sleep_in: undefined,
     stops_at: s.stops_at != null || s.stops_in != null, deep_sleep_at: s.deep_sleep_at != null || s.deep_sleep_in != null,
     usage: undefined, disk: s.disk && { limit: s.disk.limit, hard: !!s.disk.hard, waits: !!s.disk.waits }, claude_login: s.claude_login?.stored })
   // ---------- the New dialog ----------
   /** What the New dialog asks for: data is its form's; begins: the sleep times it opened with (untouched ones are the server's) */
   function newSandboxBody(data, innerStack, begins) {
-    const body = { create_inner_stack: innerStack }
+    // Its page is there within seconds, and says while the template's images are still on their way
+    const body = { create_inner_stack: innerStack, ...(innerStack ? { stack_in_background: true } : {}) }
     if ((data.title || '').trim()) body.title = data.title.trim()
     for (const k of ['template', 'runtime', 'cpus', 'memory']) if (data[k]) body[k] = data[k]
     const keys = (data.ssh_keys || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)

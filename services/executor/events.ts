@@ -79,6 +79,7 @@ export function announceStarted(name: string, dir: string): Run | null {
     if (run) {
       startedHere.set(name, run.revision)
       announce({ kind: 'sandbox.started', name, ...run })
+      void import('./starterStack').then(s => s.goOnWithStack(name)).catch(err => console.error(`[create] ${name}: its starter stack does not go on:`, err))
     }
     return run
   } catch (err) { console.error(`[events] ${name}: its start not announced:`, err instanceof Error ? err.message : err); return null }

@@ -43,6 +43,7 @@ function onLocalClock(s) {
   const { stops_in, deep_sleep_in, ...rest } = s
   return {
     ...rest,
+    ...(s.starter_stack ? { starter_stack: { ...s.starter_stack, began: Date.now() - s.starter_stack.for_s * 1000 } } : {}),
     stops_at: stops_in !== undefined ? at(stops_in) : s.stops_at,
     deep_sleep_at: deep_sleep_in !== undefined ? at(deep_sleep_in) : s.deep_sleep_at,
   }
