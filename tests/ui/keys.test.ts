@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { SETUP_LINE } from '../../services/keys/server'
 
 const K = createRequire(import.meta.url)('../../ui/keys.js')
-const view = (o = {}) => ({ available: 'yes', github: null, may: { set: true, remove: true }, ...o })
+const view = (o = {}) => ({ available: 'yes', github: null, p9m: [], may: { set: true, remove: true }, ...o })
 const HELD = { repos: [{ repo: 'alice/shop', write: false }, { repo: 'alice/site', write: true }], since: '2027-01-01T10:00:00Z', last_used: null }
 
 describe('the Keys tab', () => {
@@ -106,4 +106,25 @@ describe('what an action said (ui/app.js loadKeys, saveKey)', () => {
 })
 it('the lines for git wrap: none is cut off at the edge', () => {
   expect(/\.keys-setup \{([^}]*)\}/.exec(fs.readFileSync('ui/style.css', 'utf8'))![1]).toMatch(/white-space: pre-wrap; overflow-wrap: anywhere/)
+})
+
+describe('other p9m servers', () => {
+  const OFFICE = { entry: 'office', address: 'https://p9m.example.org', sandbox: 'p9m-far', certificate: false, since: '2027-01-01T10:00:00Z', last_used: null }
+  it('each with its addresses in the sandbox and its own Remove; the form says what the token opens', () => {
+    const html = K.keysTab(view({ p9m: [OFFICE] }))
+    for (const text of ['http://keys.p9m/p9m/office/mcp', 'p9m-far', 'data-keys-server-remove="office"', 'as good as being in it']) expect(html, text).toContain(text)
+  })
+  it("an admin on another's sandbox: only Remove", () => {
+    const html = K.keysTab(view({ p9m: [OFFICE], may: { set: false, remove: true } }))
+    expect([html.includes('data-keys-server-form'), html.includes('data-keys-server-remove')]).toEqual([false, true])
+  })
+  it('the two forms keep their own drafts, as text', () => {
+    const html = K.keysTab(view(), { draft: { token: 'one', p9m: { token: 'two"', address: '<b>' } } })
+    for (const text of ['value="one"', 'value="two&quot;"', 'value="&lt;b&gt;"']) expect(html).toContain(text)
+  })
+  it('the pattern of the name is one a browser takes', () => {
+    const re = new RegExp(`^(?:${/pattern="([^"]+)"/.exec(K.keysTab(view()))![1]})$`, 'v')
+    expect(['office', 'a', 'a-b', '-a', 'A', 'a.b'].map(n => re.test(n))).toEqual([true, true, true, false, false, false])
+  })
+  it('the fields as the API takes them', () => { expect(K.serverBody({ entry: 'x', address: ' https://a.b ', token: ' t ', certificate: ' ' })).toEqual({ address: 'https://a.b', token: 't' }) })
 })

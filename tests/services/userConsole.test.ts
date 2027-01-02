@@ -82,6 +82,7 @@ describe("the routes a user's browser session may call", () => {
       'DELETE /sandboxes/some-name/egress/entries',
       'DELETE /sandboxes/some-name/egress/refuse',
       'DELETE /sandboxes/some-name/keys/github',
+      'DELETE /sandboxes/some-name/keys/p9m/some-entry',
       'DELETE /sandboxes/some-name/lock',
       'GET /archives',
       'GET /certificates',
@@ -118,6 +119,7 @@ describe("the routes a user's browser session may call", () => {
       'PUT /me/theme',
       'PUT /sandboxes/some-name/backups',
       'PUT /sandboxes/some-name/keys/github',
+      'PUT /sandboxes/some-name/keys/p9m/some-entry',
       'PUT /sandboxes/some-name/ports',
       'PUT /sandboxes/some-name/title',
     ])

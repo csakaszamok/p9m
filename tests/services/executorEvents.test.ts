@@ -99,7 +99,7 @@ describe('a removed sandbox', () => {
     setKeys({ call } as never)
     try {
       await applyEvent(ev('sandbox.removed', 'p9m-x7', 'i7', { deletionId: 'd7' }), acks().exec)
-      expect(call).toHaveBeenCalledWith('github.forget', { name: 'p9m-x7' })
+      expect(call).toHaveBeenCalledWith('forget', { name: 'p9m-x7' })
       call.mockRejectedValueOnce(new Error('down'))
       const { done, exec } = acks()
       await applyEvent(ev('sandbox.removed', 'p9m-x8', 'i8', { deletionId: 'd8' }), exec)

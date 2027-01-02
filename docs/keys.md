@@ -2,9 +2,12 @@
 
 A token inside a sandbox can be read by everything that runs there: a program that was installed, an agent, a page that talked the agent into something. On the **Keys** tab of a sandbox its owner gives Purgatorium a token instead. Git in the sandbox then works with it, and the token is not in the sandbox: not in a file, a variable or its Docker.
 
-So far this is for **git with GitHub**: `git clone`, `git fetch` and `git pull` of private repositories, and `git push` to those you choose. The GitHub API (`gh`, pull requests) and large files of Git LFS do not go this way.
+So far this is for:
 
-## Give a token
+- **git with GitHub**: `git clone`, `git fetch` and `git pull` of private repositories, and `git push` to those you choose. The GitHub API (`gh`, pull requests) and large files of Git LFS do not go this way.
+- **[another Purgatorium server](#another-purgatorium-server)**: an agent or a program here works with a sandbox there, through its API and MCP.
+
+## Give a token for GitHub
 
 1. At GitHub make a [fine-grained token](https://github.com/settings/personal-access-tokens/new): only the repositories this sandbox needs, and a date it ends. The permission is **Contents: Read-only**, or **Contents: Read and write** if the sandbox is to push to any of them. Give it no other, **Workflows** neither. A classic token (`ghp_…`) is not taken: it opens everything its user can reach.
 2. In Purgatorium open the sandbox → **Keys**. Write the repositories, one a line (`owner/repository`), under **Read only** or **Read and write**, and the token. **Save**.
@@ -32,7 +35,7 @@ The token is in the memory of one service, `p9m-keys`, and is written nowhere: n
 - **Nothing in the sandbox can take the token away.** What runs there can *use* it while it is given: it can read every repository on the list, write to those under **Read and write**, and send what it read to any place the [firewall](egress.md) lets it reach. Keep the list short.
 - **The firewall holds here too.** `github.com` has to be allowed on the **Outgoing** tab, as for a connection of the sandbox's own.
 - **The server's administrator** is trusted: root on the server can read the memory of `p9m-keys`. [A break-in into the web service](security.md#what-a-break-in-into-the-web-can-still-do) could see a token while it is typed in, and let another sandbox use one that is there, but not read it back.
-- Between the sandbox and `p9m-keys` it is plain HTTP, inside the server. To GitHub it is HTTPS, to `github.com` only, and a redirect is not followed.
+- Between the sandbox and `p9m-keys` it is plain HTTP, inside the server. To GitHub it is HTTPS, to `github.com` only, and to another Purgatorium it is HTTPS, to the address its entry has. The certificate is checked, and a redirect is not followed.
 
 ### What a right to write means
 
@@ -52,6 +55,34 @@ Purgatorium does not look into a push. GitHub knows the branches and their rules
 
 Each push is in the [audit log](audit-log.md) (`keys.github.push`), with the repository and whether it reached GitHub (`sent`). GitHub can still refuse a branch in it, for a protected branch or a workflow file: only git says so, and the log has `sent` for it too. Which branches it changed is at GitHub.
 
+## Another Purgatorium server
+
+A sandbox can work with sandboxes on other, independent Purgatorium servers. Each is an entry on the **Keys** tab, up to 20 for a sandbox; two sandboxes on one server are two entries.
+
+1. On the **other** server make an [access token](web-ui.md#access-tokens) with access to **one sandbox only**, and a date it ends.
+2. Here open the sandbox → **Keys** → **Other p9m servers**: a name of your choice (`office`), the server's address (`https://p9m.example.com`, with its port if it is not 443) and the token. **Save** asks that server whose token it is, and keeps it only if it is limited to one sandbox.
+3. In the sandbox use these addresses, without a token:
+
+```bash
+curl http://keys.p9m/p9m/office/me
+curl http://keys.p9m/p9m/office/sandboxes/p9m-shop
+claude mcp add --transport http office http://keys.p9m/p9m/office/mcp
+```
+
+`curl http://keys.p9m/` lists the entries, with the name of the sandbox each is for.
+
+**What the token opens, every program in this sandbox can use**: it reads, changes and deletes the files of the sandbox there, with the passwords in them, starts and stops it, and opens its apps. That is as good as being in it. A token for everything its user has, one made by the Claude desktop app and `ADMIN_TOKEN` are refused.
+
+**What goes through** is a closed list: the sandbox's record, wake, sleep, deep sleep, restart, keep awake, the starter's compose file, logs, containers, volumes, images, files, its outgoing traffic (to read, and to ask for an address) and a ticket for an app that is not public. The same over MCP, where a message may have 1 MB; larger files go over the API (`PUT …/files/content?path=…`). Refused is what would leave a lasting secret in this sandbox, its Docker keys, a project link and its SSH key, and everything not named here. But a file may hold a secret of its own, and is not looked into.
+
+**Which address.** `https://` and a name, with a certificate that is trusted publicly: one of a company's own CA is not. A private address is always refused, whatever the firewall allows: `p9m-keys` is inside the server, and the sandbox is not to reach the server's network through it. For a public one the sandbox's firewall is asked at each request: allow the server on the **Outgoing** tab. **This same server** is no exception: its name leads to an address of its host, which only an admin can allow for a sandbox, and only if the address is a public one.
+
+**A server that asks for client certificates:** make the `.pem` of [a program](web-ui.md#programs) for that sandbox there, and paste its text under **That server asks for a client certificate**. It is kept and used as the token is.
+
+To change an entry, save it again under its name, with everything in it. **Remove** forgets it at once, by an admin too; revoke the token on the other server as well. Giving and removing are in the [audit log](audit-log.md) here (`keys.server.set`, `keys.server.remove`); what is done with the token is in the other server's, under its own name.
+
+Not this way: SSH, the other sandbox's Docker, `docker login` to its registry, and its apps themselves (a public one is reached at its own address).
+
 ## When it does not work
 
 | Git says | Why |
@@ -67,4 +98,12 @@ Each push is in the [audit log](audit-log.md) (`keys.github.push`), with the rep
 | `403` at a `git push`, *GitHub does not let this sandbox's token push* | At GitHub the token needs **Contents: Read and write**, for this repository |
 | `remote rejected` at a `git push` | GitHub's own rules: a protected branch, or a workflow file |
 
-`http://keys.p9m/` answers inside the sandbox with the setup line and the repositories a token is kept for. An owner who has no web UI (`USER_CONSOLE=false`) has no **Keys** tab.
+| From `http://keys.p9m/p9m/…` | Why |
+|---|---|
+| `404`, *No p9m server of that name* | It was not given, or Purgatorium was restarted since: give it again |
+| `403` with a word about the firewall | Allow the server on the **Outgoing** tab |
+| `403`, *does not pass this call on* | It is not among what goes through |
+| `502`, *does not take the token any more* | It ended or was revoked there, or its sandbox is gone: make a new one |
+| `502`, *ended the connection* | The server may let nobody in without a client certificate |
+
+`http://keys.p9m/` answers inside the sandbox with the setup line, the repositories a token is kept for and the other servers. An owner who has no web UI (`USER_CONSOLE=false`) has no **Keys** tab.

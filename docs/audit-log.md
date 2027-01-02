@@ -68,6 +68,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `egress.blocked` | A sandbox's gateway refused a destination (`host`, `port`, `reason`), recorded as `system`: the first refusal of a destination a day, at most 50 a day per sandbox |
 | `keys.github.set` | The owner gives a sandbox the use of a [GitHub token](keys.md), or changes what it is for (`repositories`, and `write`: those it may push to, each with the count first; `new_token`: `false` when only the list changed). Never the token |
 | `keys.github.remove` | The owner or an admin removes it |
+| `keys.server.set` | The owner gives a sandbox the use of a token for a sandbox on [another Purgatorium](keys.md#another-purgatorium-server), or tries to (`entry`, its name here; `address`; `sandbox`, the one there; `certificate`: with a client certificate). Never the token |
+| `keys.server.remove` | The owner or an admin removes it (`entry`) |
 | `keys.github.push` | A sandbox pushes with that token, recorded as `system` (`repository`, `result`): `sent` (GitHub took it; a protected branch or a workflow file in it can still be refused, which git alone says), `broken off` (no answer came: it may have arrived), `refused` (not given for writing) or `GitHub 403` and the like (refused there). At most 1000 pushes a day per sandbox, and the last one says so; refusals once a day for each repository, at most 50 |
 | `sandbox.title` | The owner or the admin gives it a [title](web-ui.md#titles), or takes it away (`title`) |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |

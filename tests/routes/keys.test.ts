@@ -1,5 +1,7 @@
-import { afterAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -19,6 +21,8 @@ vi.mock('../../services/sandbox', () => ({ sandboxService: {
 vi.mock('../../services/tokens', () => ({ resolveToken: (t: string) => t === 'p9m_alice' ? { id: 't1', owner: 'alice@example.com', sandbox: null } : t === 'p9m_scoped' ? { id: 't2', owner: 'alice@example.com', sandbox: 'p9m-a' } : null }))
 const gw = vi.hoisted(() => ({ on: true }))
 vi.mock('../../services/egress/gateways', async orig => ({ ...await orig<Record<string, unknown>>(), egressActive: () => gw.on, gatewayOf: () => '10.214.1.0' }))
+const fw = vi.hoisted(() => ({ allow: true }))
+vi.mock('../../services/egress/settings', async orig => ({ ...await orig<Record<string, unknown>>(), policyOf: () => ({ mode: fw.allow ? 'monitor' : 'block', privateOpen: fw.allow, entries: [], base: [], never: [], hostRanges: [] }) }))
 const { events } = vi.hoisted(() => ({ events: [] as Array<{ action: string; outcome: string; detail?: Record<string, unknown> }> }))
 vi.mock('../../services/audit/index', async orig => ({ ...await orig<Record<string, unknown>>(), recordEvent: (e: never) => { events.push(e) } }))
 
@@ -27,7 +31,7 @@ const { SESSION_COOKIE } = await import('../../services/cookies')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { keysOps } = await import('../../services/keys/main')
 const { Store } = await import('../../services/keys/store')
-const { setKeys } = await import('../../services/keys/web')
+const { setKeys, webAnswers } = await import('../../services/keys/web')
 const get = (await import('../../routes/sandboxes/[name]/keys/GET')).default
 const put = (await import('../../routes/sandboxes/[name]/keys/github/PUT')).default
 const del = (await import('../../routes/sandboxes/[name]/keys/github/DELETE')).default
@@ -46,6 +50,13 @@ const call = async (method: 'GET' | 'PUT' | 'DELETE', headers: Record<string, st
   expect(text).not.toContain('pat_x')
   return { status: r.status, body: JSON.parse(text) }
 }
+// The other server: what it says of a token
+let me: unknown, tokensSeen: unknown[] = [], other = 0, ip = '203.0.113.7'
+const ways = { lookup: async () => ip, connect: ((o: { headers: Record<string, string> }) => { tokensSeen.push(o.headers.authorization); return http.request({ ...o, host: '127.0.0.1', port: other }) }) as never }
+const otherServer = http.createServer((_, res) => { res.end(JSON.stringify(me)) })
+await new Promise<void>(r => otherServer.listen(0, '127.0.0.1', r))
+other = (otherServer.address() as AddressInfo).port
+afterAll(() => { otherServer.close() })
 let store: InstanceType<typeof Store>
 const A = { name: 'p9m-a', owner: 'alice@example.com', created: '2027-01-01T00:00:00Z' }
 beforeEach(() => {
@@ -56,7 +67,7 @@ beforeEach(() => {
   }
   forgetSandboxDir()
   store = new Store()
-  const ops = keysOps(store) as unknown as Record<string, (a: unknown) => unknown>
+  const ops = keysOps(store, { call: async (op: string, a: never) => (webAnswers as never as Record<string, (a: never) => unknown>)[op](a) } as never, ways) as unknown as Record<string, (a: unknown) => unknown>
   setKeys({ call: async (op: string, args: unknown) => ops[op](args) } as never)
   gw.on = true
   events.length = 0
@@ -65,7 +76,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const good = { token: TOKEN, repos: ['Alice/Shop', 'alice/site.git'] }
 
 it('the owner gives one, sees what it is for, changes the repositories and takes it away', async () => {
-  expect(await call('GET', ALICE)).toEqual({ status: 200, body: { available: 'yes', github: null, may: { set: true, remove: true } } })
+  expect(await call('GET', ALICE)).toEqual({ status: 200, body: { available: 'yes', github: null, p9m: [], may: { set: true, remove: true } } })
   expect((await call('PUT', ALICE, good)).body.github).toMatchObject({ repos: [{ repo: 'alice/shop', write: false }, { repo: 'alice/site', write: false }], last_used: null })
   expect(store.githubToken(A, 'alice/shop')).toBe(TOKEN)
   expect((await call('PUT', ALICE, { repos: ['alice/other'] })).status).toBe(200)
@@ -120,4 +131,46 @@ it('no gateway, or no p9m-keys: the page says so', async () => {
   expect((await call('GET', ALICE)).body.available).toBe('service')
   expect((await call('PUT', ALICE, good)).status).toBe(503)
   quiet.mockRestore()
+})
+
+const P9M = ['p9m', 'x'.repeat(43)].join('_')
+const putServer = (await import('../../routes/sandboxes/[name]/keys/p9m/[entry]/PUT')).default
+const delServer = (await import('../../routes/sandboxes/[name]/keys/p9m/[entry]/DELETE')).default
+const onServer = async (method: 'PUT' | 'DELETE', headers: Record<string, string>, body?: unknown, entry = 'office') => {
+  const r = await (method === 'PUT' ? putServer : delServer)(new Request(`${ORIGIN}/sandboxes/p9m-a/keys/p9m/${entry}`, { method, headers: { host: 'p9m.lvh.me', origin: ORIGIN, ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
+  const text = await r.text()
+  expect(text).not.toContain('xxxx')
+  return { status: r.status, body: JSON.parse(text) }
+}
+const office = { address: 'https://p9m.example.org', token: P9M }
+describe('another p9m server', () => {
+  beforeEach(() => { me = { sub: 'alice', role: 'user', via: 'token', sandbox: 'p9m-far' }; tokensSeen = []; ip = '203.0.113.7'; fw.allow = true })
+  it('the owner gives one, sees it and takes it away; the audit log has all but the token', async () => {
+    expect((await onServer('PUT', ALICE, office)).body.p9m).toMatchObject([{ entry: 'office', address: 'https://p9m.example.org', sandbox: 'p9m-far', certificate: false, last_used: null }])
+    expect(tokensSeen).toEqual([`Bearer ${P9M}`])
+    expect((await onServer('DELETE', BOSS)).body.p9m).toEqual([])
+    expect(events.map(e => [e.action, e.outcome])).toEqual([['keys.server.set', 'ok'], ['keys.server.remove', 'ok']])
+    expect(events[0].detail).toMatchObject({ entry: 'office', address: 'https://p9m.example.org:443', sandbox: 'p9m-far', certificate: false })
+    expect(JSON.stringify(events)).not.toContain('xxxx')
+  })
+  it('a token that opens more than one sandbox is refused, and nothing is kept', async () => {
+    for (const more of [{ sub: 'alice', role: 'admin', via: 'token' }, { sub: 'alice', via: 'token', creator: true }, { sub: 'alice', via: 'token', sandbox: '../x' }]) {
+      me = more
+      expect(await onServer('PUT', ALICE, office)).toMatchObject({ status: 422, body: { error: expect.stringMatching(/not limited to one sandbox/) } })
+    }
+    expect(store.servers(A)).toEqual([])
+  })
+  it.each([['the firewall refuses', '203.0.113.7', false, /firewall/], ['a private address', '10.214.0.2', true, /private/], ['this very machine', '127.0.0.1', true, /private/]])('%s: the token is sent nowhere', async (_, address, allow, why) => {
+    ip = address; fw.allow = allow
+    expect(await onServer('PUT', ALICE, office)).toMatchObject({ status: 422, body: { error: expect.stringMatching(why) } })
+    expect(tokensSeen).toEqual([])
+  })
+  it('what is no address, token or name is refused', async () => {
+    for (const bad of [{ address: 'http://p9m.example.org' }, { address: 'https://203.0.113.7' }, { address: 'https://a@p9m.example.org' }, { address: 'https://p9m.example.org/x' }, { token: 'admin-secret' }, { certificate: 'x' }]) expect((await onServer('PUT', ALICE, { ...office, ...bad })).status, JSON.stringify(bad)).toBe(400)
+    expect((await onServer('PUT', ALICE, office, 'Of.fice')).status).toBe(400)
+  })
+  it("only the sandbox's owner, in a browser", async () => {
+    for (const [who, status] of [[BOB, 404], [BOSS, 403], [{ authorization: 'Bearer p9m_alice' }, 403], [{ authorization: 'Bearer admin-secret' }, 403]] as const) expect((await onServer('PUT', who as Record<string, string>, office)).status).toBe(status)
+    expect(tokensSeen).toEqual([])
+  })
 })
