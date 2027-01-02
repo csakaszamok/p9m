@@ -33,6 +33,8 @@ The name `shell` is reserved: an inner service with `p9m.subdomain: shell` gets 
 ## Terminal in the browser
 **Terminal** in a sandbox's panel opens a root shell in the sandbox in a new tab: nothing to install, no key. It wakes the sandbox if it is asleep, and keeps it awake while the tab is open. Inside, `docker` talks to the sandbox's own Docker. Only the sandbox's owner (and the admin) can open it, from the Purgatorium pages themselves (signed in; not with a token); at most 5 at once per user.
 
+**Copying:** what you select is on the clipboard as soon as you let go of the mouse button; Ctrl+C copies a selection too, and interrupts when nothing is selected. Where a program takes the mouse (Claude Code, vim), select the way that program does, or hold Shift to select over it (not on a Mac). What a program copies itself reaches your clipboard too (Claude Code, tmux: the sequence OSC 52), and the top bar then says *Copied by the program*. The browser allows it only within seconds of your last key or click, and no program can read your clipboard. Any program in the sandbox can do it, so look at what you paste into a terminal elsewhere. It works without HTTPS too.
+
 ## Terminal in a container
 The **Containers** tab of a sandbox's panel (not in Simple) lists the containers in the sandbox's own Docker: name, compose project and service, image, state (API `GET /sandboxes/:name/containers`). **Terminal** next to a running one opens the same browser terminal, in that container: as the container's own user (its `user:`), in its working directory, with that user's login shell (else bash, else sh). That is the way into an app that only has a console, e.g. Claude Code in a devcontainer.
 
