@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { keysServer, type Limits } from '../../../services/keys/server'
-import { Store } from '../../../services/keys/store'
+import { KeyStore } from '../../helpers/keyStore'
 import type { Api, WebOps, Which } from '../../../services/keys/wire'
 
 const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_')
@@ -27,7 +27,7 @@ const listen = async (s: http.Server) => {
 async function setUp(o: { github?: http.RequestListener; who?: (args: WebOps['who']['in']) => unknown; note?: () => void; limits?: Limits; lookup?: () => Promise<string> } = {}) {
   const seen: http.IncomingMessage[] = [], asked: Array<WebOps['who']['in']> = [], dialled: unknown[] = [], log: string[] = [], pushes: Array<WebOps['pushed']['in']> = []
   const github = await listen(http.createServer((req, res) => { seen.push(req); (o.github ?? ((_, r) => { r.end('refs') }))(req, res) }))
-  const store = new Store()
+  const store = new KeyStore()
   const web = { call: async (op: string, args: never) => {
     if (op === 'pushed') { o.note?.(); pushes.push(args); return true }
     asked.push(args); return o.who ? o.who(args) : { ...A, allowed: true }
@@ -87,7 +87,7 @@ describe('keys.p9m', () => {
       const t = await setUp()
       t.store.setGithub(A, TOKEN, repos)
       const r = await t.ask(PUSH)
-      expect([r.status, text.test(r.text), /Keys tab/.test(r.text)]).toEqual([403, true, true])
+      expect([r.status, text.test(r.text), /under Keys/.test(r.text)]).toEqual([403, true, true])
       expect((await t.ask(PACK, { method: 'POST', body: 'x'.repeat(100) })).status).toBe(403)
       expect(t.seen).toEqual([])
       expect(t.pushes.map(p => [p.repo, p.result])).toEqual([['alice/shop', 'refused'], ['alice/shop', 'refused']])
@@ -148,7 +148,7 @@ describe('keys.p9m', () => {
     t.store.setGithub(A, TOKEN, list(['alice/shop']))
     const old = await t.ask(REFS)
     expect([none.status, old.status, none.headers.get('www-authenticate')]).toEqual([403, 502, null])
-    expect(none.text).toMatch(/Keys tab/)
+    expect(none.text).toMatch(/under Keys/)
     expect(old.text).toMatch(/new one/)
   })
   it("GitHub's other answers: the number, not their text", async () => {
@@ -211,7 +211,7 @@ describe('keys.p9m', () => {
   })
   describe('what the owner takes away ends what is under way', () => {
     const OTHER = `${TOKEN}y`
-    const gone: Array<[string, (s: Store) => unknown]> = [
+    const gone: Array<[string, (s: KeyStore) => unknown]> = [
       ['removed', s => s.removeGithub(A)],
       ['another token', s => s.setGithub(A, OTHER, list([], ['alice/shop']))],
       ['off the list', s => s.setGithub(A, null, list(['alice/other']))],
@@ -225,14 +225,14 @@ describe('keys.p9m', () => {
       await expect.poll(() => t.seen.length).toBe(1)
       return push
     }
-    it.each([...gone, ['for reading only now', (s: Store) => s.setGithub(A, null, list(['alice/shop']))] as (typeof gone)[0]])('a push: %s', async (_, take) => {
+    it.each([...gone, ['for reading only now', (s: KeyStore) => s.setGithub(A, null, list(['alice/shop']))] as (typeof gone)[0]])('a push: %s', async (_, take) => {
       let over = false
       const t = await setUp({ github: (req, res) => { req.resume(); req.on('error', () => {}); res.on('close', () => { over = true }) } })
       t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
       const push = await half(t)
       take(t.store)
       await expect.poll(() => over).toBe(true)
-      await expect.poll(() => push.answer).toMatchObject({ status: 403, text: expect.stringMatching(/Keys tab/) })
+      await expect.poll(() => push.answer).toMatchObject({ status: 403, text: expect.stringMatching(/see Keys/) })
       await expect.poll(() => t.pushes.map(p => p.result)).toEqual(['broken off'])
       push.req.destroy()
     })
@@ -329,7 +329,7 @@ describe.skipIf(!fs.existsSync(backend))('with git itself', () => {
     // Over git's buffer: an empty question first, then the pack in pieces
     fs.writeFileSync(path.join(dir, 'shop', 'large'), crypto.randomBytes(3_000_000))
     await git('-C', 'shop', 'add', '.'); await git('-C', 'shop', 'commit', '-qm', 'large')
-    await expect(git('-C', 'shop', 'push', '-q', 'origin', 'main')).rejects.toThrow(/reading only[^]*Keys tab[^]*403/)
+    await expect(git('-C', 'shop', 'push', '-q', 'origin', 'main')).rejects.toThrow(/reading only[^]*under Keys[^]*403/)
     expect(await head()).toBe(before)
     t.store.setGithub(A, null, list([], ['alice/shop']))
     await git('-C', 'shop', 'push', '-q', 'origin', 'main')

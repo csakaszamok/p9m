@@ -63,7 +63,7 @@ export function updateNotice(info: RepoInfo): string {
   return `<a class="update-notice${later ? ' later' : ''}" href="${info.url}/releases/tag/v${escapeHtml(v)}" target="_blank" rel="noopener" title="${title}">v${escapeHtml(v)} ${later ? 'out' : 'available'}</a>`
 }
 
-export type View = 'overview' | 'mine' | 'all' | 'archived' | 'tokens' | 'ssh-keys' | 'certificates' | 'audit' | 'egress'
+export type View = 'overview' | 'mine' | 'all' | 'archived' | 'tokens' | 'keys' | 'ssh-keys' | 'certificates' | 'audit' | 'egress'
 
 // The rail's icons: 20 px strokes in the text colour
 const icon = (d: string) => `<svg class="rail-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
@@ -73,6 +73,7 @@ const RAIL_ICONS = {
   all: icon('<path d="M10 2.5 17.5 6.5 10 10.5 2.5 6.5Z"/><path d="m2.5 10 7.5 4 7.5-4M2.5 13.5l7.5 4 7.5-4"/>'),
   archived: icon('<rect x="2.5" y="3.5" width="15" height="4" rx="1"/><path d="M4 7.5v9h12v-9M8 11h4"/>'),
   tokens: icon('<circle cx="6.5" cy="13.5" r="3.5"/><path d="m9 11 8-8M14 6l2 2M12 8l1.5 1.5"/>'),
+  keys: icon('<circle cx="6.5" cy="10" r="3.5"/><path d="M10 10h7.5M14 10v3M17 10v2"/>'),
   'ssh-keys': icon('<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="m6 8 2.5 2L6 12M10.5 12.5H14"/>'),
   certificates: icon('<rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M5.5 7h5M5.5 10h3"/><circle cx="13.5" cy="11.5" r="2.5"/><path d="m12 13.5-.5 4 2-1.2 2 1.2-.5-4"/>'),
   audit: icon('<path d="M5 2.5h7l3 3v12H5Z"/><path d="M12 2.5v3h3M7.5 9.5h5M7.5 12.5h5M7.5 15.5h3"/>'),
@@ -101,6 +102,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     ${item('/archived', 'Archived', 'archived')}
     <div class="rail-sec">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
+    ${item('/settings/keys', 'Keys', 'keys')}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
     ${item('/settings/certificates', 'mTLS certificates', 'certificates')}
   </nav>`
@@ -108,6 +110,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     ${item('/', 'Sandboxes', 'mine')}
     ${item('/archived', 'Archived', 'archived')}
     <div class="rail-sec">Settings</div>
+    ${item('/settings/keys', 'Keys', 'keys')}
     ${item('/settings/certificates', 'mTLS certificates', 'certificates')}
   </nav>`
   return `<nav class="rail" data-rail aria-label="Main">
@@ -117,6 +120,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     ${item('/archived', 'Archived', 'archived', true)}
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
+    ${item('/settings/keys', 'Keys', 'keys', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
     ${item('/settings/certificates', 'mTLS certificates', 'certificates', true)}
     ${item('/settings/audit', 'Audit log', 'audit', true)}
@@ -132,6 +136,7 @@ export function breadcrumb(view: View): string {
     archived: '<span>Archived</span>',
     overview: '<span>Overview</span>',
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
+    keys: '<span>Settings</span> › <span>Keys</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
     certificates: '<span>Settings</span> › <span>mTLS certificates</span>',
     audit: '<span>Settings</span> › <span>Audit log</span>',
@@ -439,6 +444,16 @@ export const SANDBOX_VIEW_BODY = `
   <p class="muted small">Secrets are masked (•••).</p>
   <div class="actions"><button data-compose-copy>Copy</button><form method="dialog"><button class="primary">Close</button></form></div>
 </dialog>${TOKEN_DIALOG}${EXPORT_DIALOG}${CONFIRM_DIALOG}${SWAP_DIALOG}${EGRESS_DIALOG}`
+
+export const KEYS_VIEW_BODY = `
+<section class="tokens">
+  <div class="list-head"><h1>Keys</h1><button class="primary" data-new-key>New key</button></div>
+  <p class="muted">Tokens and passwords your sandboxes may use. A sandbox never has a token: Purgatorium puts it on outside, at the address you give. Kept encrypted on the server; nobody is shown one again.</p>
+  <p class="warn" data-keys-warn hidden></p>
+  <p class="error" data-keys-error role="alert" hidden></p>
+  <table class="grid keys-grid"><thead><tr><th>Name</th><th>What for</th><th>Sandboxes</th><th>Last used</th><th></th></tr></thead><tbody data-key-rows><tr><td class="muted" colspan="5">Loading…</td></tr></tbody></table>
+</section>
+<dialog class="wide" data-key-dialog><form data-key-form autocomplete="off"></form></dialog>${CONFIRM_DIALOG}`
 
 export const SSH_KEYS_VIEW_BODY = `
 <section class="tokens">

@@ -189,7 +189,7 @@ services:
       # Likewise: without it only the sandboxes' TCP, SSH and Docker addresses do not answer. `up -d p9m` brings it too
       p9m-gateway:
         condition: service_started
-      # Likewise: without it only the tokens the owners gave are not there
+      # Likewise: without it only the users' keys do not work
       p9m-keys:
         condition: service_started
     labels:
@@ -438,9 +438,10 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # The tokens that the sandboxes' owners give on the Keys tab (GitHub's), in its memory and nowhere else: a restart forgets
-  # them. The sandboxes reach it as http://keys.p9m through their egress gateways, whose address says which one asks; it asks
-  # the web which that is and whether its firewall lets it out, and puts the token on (services/keys)
+  # The users' keys (Settings, Keys): tokens the sandboxes use and never have. Encrypted on the disk, and what opens them in a
+  # volume of its own: no other service that stays up has either. The sandboxes reach it as http://keys.p9m through their egress
+  # gateways, whose address says which one asks; it asks the web which that is and whether its firewall lets it out, and
+  # puts the token on (services/keys)
   p9m-keys:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.18-preview}
     entrypoint: ["node_modules/.bin/tsx", "services/keys/run.ts"]
@@ -449,6 +450,9 @@ services:
     volumes:
       # The web's socket for it, and its own for the web
       - p9m_keys:/run/p9m-keys
+      # The keys, and what opens them
+      - p9m_keys_store:/var/lib/p9m-keys
+      - p9m_keys_master:/var/lib/p9m-keys-master
     environment:
       # tsx's own files
       HOME: /tmp
@@ -456,14 +460,14 @@ services:
       # Its address there (below) goes by the same variable
       EGRESS_NET: ${EGRESS_NET:-10.214}
     networks:
-      # It listens on this address alone, and goes out to GitHub and other p9m servers this way, as the gateways do
+      # It listens on this address alone, and goes out to the services the keys are for this way, as the gateways do
       egress-net:
         ipv4_address: ${EGRESS_NET:-10.214}.0.3
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # No swap: a token is not written to the disk that way either
+    # No swap: a token is not written to the disk as it is
     mem_limit: 512m
     memswap_limit: 512m
     # Nor in a core file
@@ -497,8 +501,10 @@ services:
       - p9m_inner_ops:/run/p9m-inner-ops
       - p9m_inner_carry:/run/p9m-inner-carry
       - p9m_gateway:/run/p9m-gateway
-      # That of the two sockets between the web and p9m-keys
+      # That of the two sockets between the web and p9m-keys, and p9m-keys' own two: it gives them their owner, and reads nothing
       - p9m_keys:/run/p9m-keys
+      - p9m_keys_store:/var/lib/p9m-keys
+      - p9m_keys_master:/var/lib/p9m-keys-master
     environment:
       P9M_COMPOSE: "0.27"
       WEB_USER: ${WEB_USER:-}
@@ -1021,6 +1027,8 @@ volumes:
   p9m_inner_carry:
   p9m_gateway:
   p9m_keys:
+  p9m_keys_store:
+  p9m_keys_master:
   p9m_registry_key:
   p9m_registry_cert:
   p9m_quota:

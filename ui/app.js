@@ -1498,13 +1498,9 @@ function initSandboxes() {
     if (b.dataset.connect) { if ($('[data-connect-dialog]')) openConnectDialog(b.dataset.connect, { port: Number(b.dataset.port), user: b.dataset.user, demoPassword: b.dataset.demoPassword, keyFile: b.dataset.keyFile }); else location.reload(); return }
     if (b.dataset.egressAct) return void egressAct(b, selected)
     if ('keysDismiss' in b.dataset) return void loadKeys(selected, {})
-    if ('keysRemove' in b.dataset) return void removeKey(b)
-    if (b.dataset.keysServerRemove) return void removeKeyServer(b, b.dataset.keysServerRemove)
     if (b.dataset.act) act(b.dataset.act)
   })
-  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-keys-form]')) { e.preventDefault(); void saveKey(e.target) } })
-  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-keys-server-form]')) { e.preventDefault(); void saveKeyServer(e.target) } })
-  $('[data-panel]').addEventListener('input', e => { const form = e.target.closest('[data-keys-form], [data-keys-server-form]'); if (form && selected) keepDraft(selected, form) })
+  $('[data-panel]').addEventListener('change', e => { if (e.target.dataset?.keyUse) void useKey(e.target) })
   // The Files tab: a new folder, files picked or dropped
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-files-mkdir]')) { e.preventDefault(); void makeFolder(e.target) } })
   // Resources: a host folder to mount; the target's placeholder shows the default (/mnt/<last part of the host path>)
@@ -2022,8 +2018,6 @@ function initCertificates() {
 
 // ---------- the Keys tab (ui/keys.js builds the HTML) ----------
 const keysPath = name => `/sandboxes/${encodeURIComponent(name)}/keys`
-// What is typed and not saved: the panel is drawn anew while the sandbox changes. In this page's memory only
-let keysDraft = null
 // The last action's message, kept over the redraws until the next action or Dismiss, as on the Outgoing tab
 let keysSaid = { name: null }
 let keysLoads = 0
@@ -2033,52 +2027,90 @@ async function loadKeys(name, said, view = null) {
   if (selected !== name) return
   const box = $('[data-panel] [data-keys]')
   if (!box) return
-  if (keysDraft && keysDraft.name !== name) keysDraft = null
   if (said !== undefined || keysSaid.name !== name) keysSaid = { name, ...said }
   const load = ++keysLoads
   try {
     const v = view ?? await api(keysPath(name))
     // A later one is newer: a list read before a save does not come back after it
     if (selected !== name || !box.isConnected || load !== keysLoads) return
-    const focused = box.contains(document.activeElement) ? document.activeElement.id : ''
-    box.innerHTML = P9mKeys.keysTab(v, { draft: keysDraft, when: iso => new Date(iso).toLocaleString(), error: keysSaid.error, note: keysSaid.note })
-    if (focused) document.getElementById(focused)?.focus({ preventScroll: true })
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset.keyUse : null
+    box.innerHTML = P9mKeys.keysTab(v, { name, error: keysSaid.error, note: keysSaid.note })
+    if (focused) [...box.querySelectorAll('[data-key-use]')].find(el => el.dataset.keyUse === focused)?.focus({ preventScroll: true })
   } catch (e) { if (selected === name && box.isConnected && load === keysLoads) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
-/** Two forms on the tab: saving one keeps what is typed in the other */
-function keepDraft(name, form) {
-  const typed = Object.fromEntries(new FormData(form)), old = keysDraft?.name === name ? keysDraft : {}
-  keysDraft = form.matches('[data-keys-server-form]') ? { ...old, name, p9m: typed } : { ...typed, name, p9m: old.p9m }
+async function useKey(tick) {
+  const name = selected, use = tick.checked
+  tick.disabled = true
+  try { await loadKeys(name, { note: use ? 'Saved: the sandbox may use it now.' : 'Saved: the sandbox does not use it any more.' }, await api(`${keysPath(name)}/${encodeURIComponent(tick.dataset.keyUse)}`, { method: 'PUT', body: JSON.stringify({ use }) })) } catch (e) { await loadKeys(name, { error: e.message }) }
 }
-async function saveKeyServer(form) {
-  const name = selected, button = form.querySelector('button.primary'), f = Object.fromEntries(new FormData(form))
-  button.disabled = true
+
+// ---------- Settings → Keys: the user's list ----------
+let keyList = []
+function renderKeys() { $('[data-key-rows]').innerHTML = P9mKeys.rows(keyList, { when: iso => new Date(iso).toLocaleString(), short: shortName }) }
+function takeKeys(v) {
+  keyList = v.keys
+  const warn = $('[data-keys-warn]')
+  warn.hidden = v.available === 'yes'
+  warn.textContent = P9mKeys.UNAVAILABLE[v.available] ?? ''
+  $('[data-new-key]').disabled = v.available !== 'yes'
+  if (v.available === 'yes') renderKeys()
+  else $('[data-key-rows]').innerHTML = '<tr><td class="muted" colspan="5">Not to be seen now.</td></tr>'
+}
+function keysFailed(e) { const p = $('[data-keys-error]'); p.textContent = e ? e.message : ''; p.hidden = !e }
+/** What the dialog's form has now, by its fields' names */
+function keyFields(form) {
+  const f = new FormData(form)
+  return { ...Object.fromEntries(f), sandboxes: f.getAll('sandbox') }
+}
+async function openKeyDialog(key, ticked = []) {
+  const dialog = $('[data-key-dialog]'), form = $('[data-key-form]')
+  keysFailed(null)
+  const own = (await ownSandboxes()).map(s => s.name)
+  const draw = (draft, error = null) => { form.innerHTML = P9mKeys.form({ key, draft, sandboxes: own, error, short: shortName }) }
+  draw(key ? {} : { sandboxes: ticked })
+  // Another kind has other fields; the name and the ticks stay. A secret typed for the one is not carried to the other
+  form.onchange = e => {
+    if (!('keyKind' in e.target.dataset) && !('keyAs' in e.target.dataset)) return
+    const { token: _t, value: _v, certificate: _c, ...rest } = keyFields(form), id = e.target.id, kind = e.target.value
+    draw('keyKind' in e.target.dataset ? { name: rest.name, sandboxes: rest.sandboxes, kind } : rest)
+    ;(id ? document.getElementById(id) : form.querySelector(`[data-key-kind][value="${kind}"]`))?.focus()
+  }
+  form.onclick = e => { if (e.target.closest('[data-key-cancel]')) dialog.close() }
+  form.onsubmit = async e => {
+    e.preventDefault()
+    const typed = keyFields(form), button = form.querySelector('button.primary')
+    button.disabled = true
+    try {
+      const body = JSON.stringify(P9mKeys.bodyOf(typed, key))
+      takeKeys(await api(key ? `/keys/${encodeURIComponent(key.id)}` : '/keys', { method: key ? 'PUT' : 'POST', body }))
+      dialog.close()
+    } catch (err) { draw(typed, err.message); form.querySelector('.error')?.scrollIntoView({ block: 'nearest' }) }
+  }
+  // What was typed does not stay in the page
+  dialog.onclose = () => { form.innerHTML = '' }
+  dialog.showModal()
+  form.elements.name?.focus()
+}
+async function deleteKey(key) {
+  const used = key.sandboxes.length ? ` ${key.sandboxes.map(shortName).join(', ')} can not use it any more, at once.` : ''
+  if (!await confirmDialog(`Delete the key ${key.name}?${used} Where it is from it still counts: end it there too.`, 'Delete')) return
+  keysFailed(null)
+  try { takeKeys(await api(`/keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' })) } catch (e) { keysFailed(e) }
+}
+async function initKeys() {
+  $('[data-new-key]').addEventListener('click', () => void openKeyDialog(null))
+  $('[data-key-rows]').addEventListener('click', e => {
+    const b = e.target.closest('button'), key = b && keyList.find(k => k.id === (b.dataset.keyChange ?? b.dataset.keyDelete))
+    if (key) void (b.dataset.keyChange ? openKeyDialog(key) : deleteKey(key))
+  })
+  // From a sandbox's tab: a new key for it
+  const asked = new URLSearchParams(location.search).get('new')
+  if (asked !== null) history.replaceState(null, '', location.pathname)
   try {
-    const v = await api(`${keysPath(name)}/p9m/${encodeURIComponent(f.entry)}`, { method: 'PUT', body: JSON.stringify(P9mKeys.serverBody(f)) })
-    if (keysDraft?.name === name) keysDraft = { ...keysDraft, p9m: undefined }
-    await loadKeys(name, { note: `Saved: ${f.entry}.` }, v)
-  } catch (e) { await loadKeys(name, { error: e.message }) }
-}
-async function removeKeyServer(b, entry) {
-  const name = selected
-  if (!await confirmDialog(`Forget ${entry} and its token for ${shortName(name)}? On that server the token still counts: revoke it there too.`, 'Remove')) return
-  b.disabled = true
-  try { await loadKeys(name, { note: `Removed: ${entry}.` }, await api(`${keysPath(name)}/p9m/${encodeURIComponent(entry)}`, { method: 'DELETE' })) } catch (e) { await loadKeys(name, { error: e.message }) }
-}
-async function saveKey(form) {
-  const name = selected, button = form.querySelector('button.primary')
-  button.disabled = true
-  try {
-    const v = await api(`${keysPath(name)}/github`, { method: 'PUT', body: JSON.stringify(P9mKeys.githubBody(Object.fromEntries(new FormData(form)))) })
-    if (keysDraft?.name === name) keysDraft = { name, p9m: keysDraft.p9m }
-    await loadKeys(name, { note: 'Saved.' }, v)
-  } catch (e) { await loadKeys(name, { error: e.message }) }
-}
-async function removeKey(b) {
-  const name = selected
-  if (!await confirmDialog(`Forget the GitHub token of ${shortName(name)}? Git in the sandbox no longer reads its private repositories or pushes to them. At GitHub the token still counts: delete it there too.`, 'Remove')) return
-  b.disabled = true
-  try { await loadKeys(name, { note: 'Removed.' }, await api(`${keysPath(name)}/github`, { method: 'DELETE' })) } catch (e) { await loadKeys(name, { error: e.message }) }
+    const v = await api('/keys')
+    takeKeys(v)
+    if (asked !== null && v.available === 'yes') await openKeyDialog(null, [asked])
+  } catch (e) { $('[data-key-rows]').innerHTML = ''; keysFailed(e) }
 }
 
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------
@@ -2370,6 +2402,7 @@ if (view === 'mine' || view === 'all') initSandboxes()
 if (view === 'overview') initOverview()
 if (view === 'tokens') initTokens()
 if (view === 'ssh-keys') initSshKeys()
+if (view === 'keys') void initKeys()
 if (view === 'certificates') initCertificates()
 if (view === 'archived') initArchived()
 if (view === 'audit') P9mAudit.initPage(document, { api, win: window })

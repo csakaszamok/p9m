@@ -32,22 +32,26 @@ const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { keysOps } = await import('../../services/keys/main')
 const { Store } = await import('../../services/keys/store')
 const { setKeys, webAnswers } = await import('../../services/keys/web')
-const get = (await import('../../routes/sandboxes/[name]/keys/GET')).default
-const put = (await import('../../routes/sandboxes/[name]/keys/github/PUT')).default
-const del = (await import('../../routes/sandboxes/[name]/keys/github/DELETE')).default
+const R = {
+  list: (await import('../../routes/keys/GET')).default, add: (await import('../../routes/keys/POST')).default,
+  change: (await import('../../routes/keys/[id]/PUT')).default, remove: (await import('../../routes/keys/[id]/DELETE')).default,
+  tab: (await import('../../routes/sandboxes/[name]/keys/GET')).default, use: (await import('../../routes/sandboxes/[name]/keys/[id]/PUT')).default,
+}
+const METHOD = { list: 'GET', add: 'POST', change: 'PUT', remove: 'DELETE', tab: 'GET', use: 'PUT' } as const
 
-const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_')
+// Made up, and put together here so that no scan takes them for real ones
+const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_'), P9M = ['p9m', 'x'.repeat(43)].join('_')
 const ORIGIN = 'http://p9m.lvh.me'
 const cookie = (sub: string, role: 'user' | 'admin' = 'user') => ({ cookie: `${SESSION_COOKIE}=${createSession(sub, role)}` })
 const ALICE = cookie('alice@example.com'), BOB = cookie('bob@example.com'), BOSS = cookie('boss@example.com', 'admin')
-const call = async (method: 'GET' | 'PUT' | 'DELETE', headers: Record<string, string>, body?: unknown, name = 'p9m-a', origin = ORIGIN) => {
-  const h = { GET: get, PUT: put, DELETE: del }[method]
-  const r = await h(new Request(`${ORIGIN}/sandboxes/${name}/keys${method === 'GET' ? '' : '/github'}`, {
-    method, headers: { host: 'p9m.lvh.me', ...(method === 'GET' ? {} : { origin }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+const call = async (what: keyof typeof R, headers: Record<string, string>, o: { id?: string; body?: unknown; name?: string; origin?: string } = {}) => {
+  const method = METHOD[what], at = what === 'tab' || what === 'use' ? `/sandboxes/${o.name ?? 'p9m-a'}/keys` : '/keys'
+  const r = await R[what](new Request(`${ORIGIN}${at}${o.id ? `/${o.id}` : ''}`, {
+    method, headers: { host: 'p9m.lvh.me', ...(method === 'GET' ? {} : { origin: o.origin ?? ORIGIN }), ...headers }, ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
   }))
   const text = await r.text()
-  // Whatever the answer: the token is not in it
-  expect(text).not.toContain('pat_x')
+  // Whatever the answer: no secret is in it
+  expect(text).not.toMatch(/pat_x|xxxx|secret-words/)
   return { status: r.status, body: JSON.parse(text) }
 }
 // The other server: what it says of a token
@@ -66,111 +70,124 @@ beforeEach(() => {
     fs.writeFileSync(path.join(dir, 'docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.owner: ${owner}\n      p9m.created_at: "${A.created}"\n`)
   }
   forgetSandboxDir()
-  store = new Store()
-  const ops = keysOps(store, { call: async (op: string, a: never) => (webAnswers as never as Record<string, (a: never) => unknown>)[op](a) } as never, ways) as unknown as Record<string, (a: unknown) => unknown>
-  setKeys({ call: async (op: string, args: unknown) => ops[op](args) } as never)
+  me = null; tokensSeen = []; ip = '203.0.113.7'; fw.allow = true
+  serve(store = new Store())
   gw.on = true
   events.length = 0
 })
+function serve(s: InstanceType<typeof Store>) {
+  const ops = keysOps(s, { call: async (op: string, a: never) => (webAnswers as never as Record<string, (a: never) => unknown>)[op](a) } as never, ways) as unknown as Record<string, (a: unknown) => unknown>
+  setKeys({ call: async (op: string, args: unknown) => ops[op](args) } as never)
+}
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-const good = { token: TOKEN, repos: ['Alice/Shop', 'alice/site.git'] }
+const gh = { name: 'gh', sandboxes: ['p9m-a'], kind: 'github', token: TOKEN, repos: ['Alice/Shop', 'alice/site.git'] }
+const shop = { name: 'shop', sandboxes: ['p9m-a'], kind: 'web', address: 'https://api.example.com/v1', token: 'web-secret-words' }
+const office = { name: 'office', sandboxes: ['p9m-a'], kind: 'p9m', address: 'https://p9m.example.org', token: P9M }
+const NO_ID = '00000000-0000-4000-8000-000000000000'
+const add = async (body: unknown, who = ALICE) => { const r = await call('add', who, { body }); expect(r.status, JSON.stringify(r.body)).toBe(200); return r.body.keys.find((k: { name: string }) => k.name === (body as { name: string }).name) }
 
-it('the owner gives one, sees what it is for, changes the repositories and takes it away', async () => {
-  expect(await call('GET', ALICE)).toEqual({ status: 200, body: { available: 'yes', github: null, p9m: [], may: { set: true, remove: true } } })
-  expect((await call('PUT', ALICE, good)).body.github).toMatchObject({ repos: [{ repo: 'alice/shop', write: false }, { repo: 'alice/site', write: false }], last_used: null })
-  expect(store.githubToken(A, 'alice/shop')).toBe(TOKEN)
-  expect((await call('PUT', ALICE, { repos: ['alice/other'] })).status).toBe(200)
-  expect([store.githubToken(A, 'alice/shop'), store.githubToken(A, 'alice/other')]).toEqual([null, TOKEN])
-  expect((await call('DELETE', ALICE)).body.github).toBe(null)
-  expect(store.githubToken(A, 'alice/other')).toBe(null)
+it('a user gives a key, sees it, changes it, unticks it and deletes it', async () => {
+  expect((await call('list', ALICE)).body).toEqual({ available: 'yes', keys: [] })
+  const { id } = await add(shop)
+  expect((await call('list', ALICE)).body.keys).toMatchObject([{ id, name: 'shop', kind: 'web', address: 'https://api.example.com/v1', auth: { as: 'bearer' }, sandboxes: ['p9m-a'], last_used: null }])
+  expect(store.find(A, 'web', 'shop')?.token).toBe('web-secret-words')
+  expect((await call('change', ALICE, { id, body: { name: 'store', sandboxes: ['p9m-a'] } })).body.keys).toMatchObject([{ id, name: 'store' }])
+  expect(store.find(A, 'web', 'store')?.token).toBe('web-secret-words')
+  expect((await call('use', ALICE, { id, body: { use: false } })).body.keys).toMatchObject([{ id, use: false }])
+  expect(store.find(A, 'web', 'store')).toBe(null)
+  expect((await call('remove', ALICE, { id })).body.keys).toEqual([])
+  expect((await call('remove', ALICE, { id })).status).toBe(404)
 })
-it('no token may, ADMIN_TOKEN and the sandbox\'s own included; nobody from another site', async () => {
-  for (const t of ['admin-secret', 'p9m_alice', 'p9m_scoped']) for (const m of ['GET', 'PUT', 'DELETE'] as const) expect((await call(m, { authorization: `Bearer ${t}` }, m === 'PUT' ? good : undefined)).status, `${m} ${t}`).toBe(403)
-  expect((await call('PUT', ALICE, good, 'p9m-a', 'https://evil.example')).status).toBe(403)
-  expect((await call('GET', {})).status).toBe(401)
-  expect(store.github(A)).toBe(null)
+it('each kind', async () => {
+  me = { sub: 'alice', role: 'user', via: 'token', sandbox: 'p9m-far' }
+  await add(gh); await add(office); await add({ name: 'db', sandboxes: [], kind: 'plain', value: 'plain-secret-words' })
+  await add({ ...shop, name: 'basic', auth: { as: 'basic', user: 'alice' } }); await add({ ...shop, name: 'head', auth: { as: 'header', header: 'X-Api-Key' } })
+  expect((await call('list', ALICE)).body.keys.map((k: Record<string, unknown>) => [k.name, k.kind, k.repos ?? k.auth ?? k.sandbox])).toEqual([
+    ['basic', 'web', { as: 'basic', user: 'alice' }], ['db', 'plain', undefined], ['gh', 'github', [{ repo: 'alice/shop', write: false }, { repo: 'alice/site', write: false }]], ['head', 'web', { as: 'header', header: 'X-Api-Key' }], ['office', 'p9m', 'p9m-far'],
+  ])
+  expect(tokensSeen).toEqual([`Bearer ${P9M}`])
 })
-it("another's sandbox is as a missing one; the admin gives it none, but may take one away", async () => {
-  expect([(await call('GET', BOB)).status, (await call('PUT', BOB, good)).status, (await call('DELETE', BOB)).status]).toEqual([404, 404, 404])
-  expect((await call('PUT', BOSS, good)).status).toBe(403)
-  await call('PUT', ALICE, good)
-  expect((await call('GET', BOSS)).body.may).toEqual({ set: false, remove: true })
-  expect((await call('PUT', BOSS, { repos: ['boss/own'] })).status).toBe(403)
-  expect((await call('DELETE', BOSS)).status).toBe(200)
-  expect(store.github(A)).toBe(null)
-  expect((await call('PUT', BOSS, good, 'p9m-boss')).status).toBe(200)
+it("no token may, ADMIN_TOKEN and the sandbox's own included; nobody from another site or without a session", async () => {
+  const { id } = await add(shop)
+  for (const t of ['admin-secret', 'p9m_alice', 'p9m_scoped']) for (const what of Object.keys(R) as Array<keyof typeof R>) expect((await call(what, { authorization: `Bearer ${t}` }, { id: ['list', 'add', 'tab'].includes(what) ? undefined : id, ...(METHOD[what] === 'GET' ? {} : { body: shop }) })).status, `${t} ${what}`).toBe(403)
+  for (const what of ['add', 'change', 'remove', 'use'] as const) expect((await call(what, ALICE, { id: what === 'add' ? undefined : id, body: { ...shop, use: true }, origin: 'https://evil.example' })).status, what).toBe(403)
+  expect((await call('list', {})).status).toBe(401)
 })
-it('reading is the default, writing is chosen for each repository', async () => {
-  const r = await call('PUT', ALICE, { token: TOKEN, repos: ['a/one', { repo: 'a/two' }, { repo: 'A/Three', write: true }, { repo: 'a/three', write: true }] })
-  expect(r.body.github.repos).toEqual([{ repo: 'a/one', write: false }, { repo: 'a/two', write: false }, { repo: 'a/three', write: true }])
-  expect(['a/one', 'a/two', 'a/three'].map(x => store.githubAccess(A, x))).toEqual(['read', 'read', 'write'])
-  expect(events[0].detail).toEqual({ repositories: '3: a/one, a/two, a/three', write: '1: a/three', new_token: true })
+it("another's keys and sandboxes are as missing ones", async () => {
+  const { id } = await add(shop)
+  expect((await call('list', BOB)).body.keys).toEqual([])
+  expect([(await call('change', BOB, { id, body: { name: 'x', sandboxes: [] } })).status, (await call('remove', BOB, { id })).status, (await call('tab', BOB)).status, (await call('use', BOB, { id, body: { use: true } })).status, (await call('use', BOB, { id, name: 'p9m-b', body: { use: true } })).status]).toEqual([404, 404, 404, 404, 404])
+  for (const name of ['p9m-b', 'p9m-none', '../p9m-a', '']) expect((await call('add', ALICE, { body: { ...shop, name: 'two', sandboxes: [name] } })).status, name).toBe(400)
+  expect(store.list('alice@example.com')).toHaveLength(1)
 })
-it.each([
-  ['a classic token', { token: `ghp_${'x'.repeat(36)}`, repos: ['a/b'] }, 400, /fine-grained/], ['something else', { token: 'hello', repos: ['a/b'] }, 400, /github_pat_/],
-  ['an empty token', { token: '', repos: ['a/b'] }, 400, /github_pat_/], ['no repository', { token: TOKEN, repos: [] }, 400, /at least one/],
-  ['the token among the repositories', { token: TOKEN, repos: ['a/b', TOKEN] }, 400, /Number 2/], ['one for both reading and writing', { token: TOKEN, repos: ['a/b', { repo: 'A/b', write: true }] }, 400, /a\/b is listed twice/], ['a choice that is none', { token: TOKEN, repos: [{ repo: 'a/b', write: 'yes' }] }, 400, /Number 1/],
-  ['too many', { token: TOKEN, repos: Array.from({ length: 51 }, (_, i) => `a/b${i}`) }, 400, /At most 50/],
-  ['repositories without a token, and none kept', { repos: ['a/b'] }, 409, /again/],
-])('%s: refused, with words', async (_, body, status, text) => {
-  const r = await call('PUT', ALICE, body)
-  expect([r.status, text.test(r.body.error)]).toEqual([status, true])
-  expect(store.github(A)).toBe(null)
+it('an admin sees what another\'s sandbox may use, takes it away, and gives it nothing', async () => {
+  const { id } = await add(shop)
+  await add({ ...shop, name: 'hidden', sandboxes: [] })
+  expect((await call('tab', BOSS)).body).toMatchObject({ may: { set: false, remove: true }, keys: [{ name: 'shop', use: true }] })
+  expect((await call('tab', ALICE)).body.keys.map((k: { name: string; use: boolean }) => [k.name, k.use])).toEqual([['hidden', false], ['shop', true]])
+  expect((await call('remove', BOSS, { id })).status).toBe(404)
+  expect((await call('use', BOSS, { id, body: { use: false } })).body.keys).toEqual([])
+  expect((await call('use', BOSS, { id, body: { use: true } })).status).toBe(403)
+  expect((await call('list', ALICE)).body.keys).toHaveLength(2)
 })
-it('the audit log has who and which repositories, never the token', async () => {
-  await call('PUT', ALICE, good); await call('PUT', ALICE, { token: 'ghp_x', repos: ['a/b'] }); await call('DELETE', ALICE); await call('GET', ALICE)
-  expect(events.map(e => [e.action, e.detail])).toMatchObject([['keys.github.set', { repositories: '2: alice/shop, alice/site', write: '0', new_token: true }], ['keys.github.set', undefined], ['keys.github.remove', undefined]])
-  expect(JSON.stringify(events)).not.toMatch(/pat_|ghp_/)
+it('GitHub: reading is the default; another list keeps the token', async () => {
+  const k = await add({ ...gh, repos: ['a/one', { repo: 'a/two' }, { repo: 'A/Three', write: true }] })
+  expect(k.repos).toEqual([{ repo: 'a/one', write: false }, { repo: 'a/two', write: false }, { repo: 'a/three', write: true }])
+  expect((await call('change', ALICE, { id: k.id, body: { name: 'gh', sandboxes: ['p9m-a'], kind: 'github', repos: ['a/other'] } })).status).toBe(200)
+  expect([store.useGithub(A, 'a/one', false, () => {}).token, store.useGithub(A, 'a/other', false, () => {}).token]).toEqual([null, TOKEN])
 })
-it('no gateway, or no p9m-keys: the page says so', async () => {
+it.each<[string, object, number, RegExp]>([
+  ['a classic token', { ...gh, token: `ghp_${'x'.repeat(36)}` }, 400, /fine-grained/], ['no GitHub token', { ...gh, token: undefined }, 400, /github_pat_/], ['no repository', { ...gh, repos: [] }, 400, /at least one/],
+  ['the token among the repositories', { ...gh, repos: ['a/b', TOKEN] }, 400, /Number 2/], ['one for both reading and writing', { ...gh, repos: ['a/b', { repo: 'A/b', write: true }] }, 400, /twice/],
+  ['too many', { ...gh, repos: Array.from({ length: 51 }, (_, i) => `a/b${i}`) }, 400, /At most 50/],
+  ['no name', { ...shop, name: 'My key' }, 400, /a-z/], ['no kind', { ...shop, kind: 'ftp' }, 400, /kind is/], ['plain http', { ...shop, address: 'http://api.example.com' }, 400, /https/], ['no token', { ...shop, token: '' }, 400, /missing/],
+  ['a user name with a colon', { ...shop, auth: { as: 'basic', user: 'a:b' } }, 400, /colon/], ['an unknown way', { ...shop, auth: { as: 'query' } }, 400, /auth is/], ['a Claude login', { ...shop, token: ['sk', 'ant', 'oat01', 'x'].join('-') }, 400, /Claude login/],
+  ['the admin token of a p9m', { ...office, token: 'admin-secret' }, 400, /p9m_/], ['a p9m server by number', { ...office, address: 'https://203.0.113.7' }, 400, /name of the server/], ['no certificate', { ...office, certificate: 'hello' }, 400, /\.pem/],
+  ['a p9m server for no sandbox', { ...office, sandboxes: [] }, 422, /Tick at least one/],
+])('%s: refused, with words, and nothing is kept', async (_, body, status, text) => {
+  const r = await call('add', ALICE, { body })
+  expect([r.status, r.body.error]).toEqual([status, expect.stringMatching(text)])
+  expect([store.list('alice@example.com'), tokensSeen]).toEqual([[], []])
+})
+it('a name that is taken, an id that is none', async () => {
+  await add(shop)
+  expect(await call('add', ALICE, { body: shop })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/already/) } })
+  for (const id of [NO_ID, 'x']) expect((await call('change', ALICE, { id, body: { name: 'y', sandboxes: [] } })).status).toBe(404)
+})
+it('the audit log has who, what for and for whom, never a secret', async () => {
+  const { id } = await add(gh)
+  await call('add', ALICE, { body: { ...shop, token: '' } }); await call('add', ALICE, { body: shop }); await call('change', ALICE, { id, body: { name: 'gh', sandboxes: [] } })
+  await call('use', ALICE, { id, body: { use: true } }); await call('remove', ALICE, { id })
+  expect(events.map(e => [e.action, e.outcome, e.detail])).toEqual([
+    ['keys.add', 'ok', { key: 'gh', kind: 'github', sandboxes: '1: p9m-a', repositories: '2: alice/shop, alice/site', write: '0', new_secret: true }],
+    ['keys.add', 'failed', undefined], ['keys.add', 'ok', { key: 'shop', kind: 'web', sandboxes: '1: p9m-a', address: 'https://api.example.com/v1', new_secret: true }],
+    ['keys.change', 'ok', { key: 'gh', sandboxes: '0', new_secret: false }], ['keys.use', 'ok', { key: 'gh', use: true }], ['keys.remove', 'ok', { key: 'gh' }],
+  ])
+  expect(JSON.stringify(events)).not.toMatch(/pat_|secret-words/)
+})
+it('no gateway, no p9m-keys, or a vault that does not open: the page says so', async () => {
   const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
   gw.on = false
-  expect((await call('GET', ALICE)).body.available).toBe('gateway')
+  expect([(await call('tab', ALICE)).body.available, (await call('list', ALICE)).body.available]).toEqual(['gateway', 'yes'])
   gw.on = true
+  serve(new Store(null, 'does not open'))
+  expect([(await call('tab', ALICE)).body.available, (await call('list', ALICE)).body.available]).toEqual(['locked', 'locked'])
+  expect(await call('add', ALICE, { body: shop })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/do not open/) } })
   setKeys({ call: async () => { throw new Error('connect ENOENT') } } as never)
-  expect((await call('GET', ALICE)).body.available).toBe('service')
-  expect((await call('PUT', ALICE, good)).status).toBe(503)
+  expect([(await call('tab', ALICE)).body.available, (await call('list', ALICE)).body.available, (await call('add', ALICE, { body: shop })).status]).toEqual(['service', 'service', 503])
   quiet.mockRestore()
 })
-
-const P9M = ['p9m', 'x'.repeat(43)].join('_')
-const putServer = (await import('../../routes/sandboxes/[name]/keys/p9m/[entry]/PUT')).default
-const delServer = (await import('../../routes/sandboxes/[name]/keys/p9m/[entry]/DELETE')).default
-const onServer = async (method: 'PUT' | 'DELETE', headers: Record<string, string>, body?: unknown, entry = 'office') => {
-  const r = await (method === 'PUT' ? putServer : delServer)(new Request(`${ORIGIN}/sandboxes/p9m-a/keys/p9m/${entry}`, { method, headers: { host: 'p9m.lvh.me', origin: ORIGIN, ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
-  const text = await r.text()
-  expect(text).not.toContain('xxxx')
-  return { status: r.status, body: JSON.parse(text) }
-}
-const office = { address: 'https://p9m.example.org', token: P9M }
 describe('another p9m server', () => {
-  beforeEach(() => { me = { sub: 'alice', role: 'user', via: 'token', sandbox: 'p9m-far' }; tokensSeen = []; ip = '203.0.113.7'; fw.allow = true })
-  it('the owner gives one, sees it and takes it away; the audit log has all but the token', async () => {
-    expect((await onServer('PUT', ALICE, office)).body.p9m).toMatchObject([{ entry: 'office', address: 'https://p9m.example.org', sandbox: 'p9m-far', certificate: false, last_used: null }])
-    expect(tokensSeen).toEqual([`Bearer ${P9M}`])
-    expect((await onServer('DELETE', BOSS)).body.p9m).toEqual([])
-    expect(events.map(e => [e.action, e.outcome])).toEqual([['keys.server.set', 'ok'], ['keys.server.remove', 'ok']])
-    expect(events[0].detail).toMatchObject({ entry: 'office', address: 'https://p9m.example.org:443', sandbox: 'p9m-far', certificate: false })
-    expect(JSON.stringify(events)).not.toContain('xxxx')
-  })
   it('a token that opens more than one sandbox is refused, and nothing is kept', async () => {
     for (const more of [{ sub: 'alice', role: 'admin', via: 'token' }, { sub: 'alice', via: 'token', creator: true }, { sub: 'alice', via: 'token', sandbox: '../x' }]) {
       me = more
-      expect(await onServer('PUT', ALICE, office)).toMatchObject({ status: 422, body: { error: expect.stringMatching(/not limited to one sandbox/) } })
+      expect(await call('add', ALICE, { body: office })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/not limited to one sandbox/) } })
     }
-    expect(store.servers(A)).toEqual([])
+    expect(store.list('alice@example.com')).toEqual([])
   })
   it.each([['the firewall refuses', '203.0.113.7', false, /firewall/], ['a private address', '10.214.0.2', true, /private/], ['this very machine', '127.0.0.1', true, /private/]])('%s: the token is sent nowhere', async (_, address, allow, why) => {
     ip = address; fw.allow = allow
-    expect(await onServer('PUT', ALICE, office)).toMatchObject({ status: 422, body: { error: expect.stringMatching(why) } })
-    expect(tokensSeen).toEqual([])
-  })
-  it('what is no address, token or name is refused', async () => {
-    for (const bad of [{ address: 'http://p9m.example.org' }, { address: 'https://203.0.113.7' }, { address: 'https://a@p9m.example.org' }, { address: 'https://p9m.example.org/x' }, { token: 'admin-secret' }, { certificate: 'x' }]) expect((await onServer('PUT', ALICE, { ...office, ...bad })).status, JSON.stringify(bad)).toBe(400)
-    expect((await onServer('PUT', ALICE, office, 'Of.fice')).status).toBe(400)
-  })
-  it("only the sandbox's owner, in a browser", async () => {
-    for (const [who, status] of [[BOB, 404], [BOSS, 403], [{ authorization: 'Bearer p9m_alice' }, 403], [{ authorization: 'Bearer admin-secret' }, 403]] as const) expect((await onServer('PUT', who as Record<string, string>, office)).status).toBe(status)
+    expect(await call('add', ALICE, { body: office })).toMatchObject({ status: 422, body: { error: expect.stringMatching(why) } })
     expect(tokensSeen).toEqual([])
   })
 })

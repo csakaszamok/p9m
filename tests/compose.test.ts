@@ -358,7 +358,7 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-web-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
-      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry', 'p9m_gateway:/run/p9m-gateway', 'p9m_keys:/run/p9m-keys'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry', 'p9m_gateway:/run/p9m-gateway', 'p9m_keys:/run/p9m-keys', 'p9m_keys_store:/var/lib/p9m-keys', 'p9m_keys_master:/var/lib/p9m-keys-master'])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.27', WEB_USER: '${WEB_USER:-}' })
       // The lists are out of data/ before it gives the web what is there
       expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
@@ -537,11 +537,11 @@ describe('docker-compose.yml', () => {
       expect(door.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
     })
   })
-  describe('p9m-keys holds the tokens given for the sandboxes', () => {
+  describe("p9m-keys holds the users' keys", () => {
     type Service = Record<string, unknown> & { volumes?: string[]; environment?: Record<string, string>; depends_on?: Record<string, unknown> }
     const services = compose.services as unknown as Record<string, Service>, keys = services['p9m-keys']
 
-    it('where the gateways look for it; no port, no capability, a user of its own, nothing written to a disk', () => {
+    it('where the gateways look for it; no port, no capability, a user of its own, nothing of its memory on a disk', () => {
       const net = '${EGRESS_NET:-10.214}'
       expect(keys.networks).toEqual({ 'egress-net': { ipv4_address: `${net}.0.3` } })
       expect(egressNet({}).keys).toBe('10.214.0.3')
@@ -551,8 +551,9 @@ describe('docker-compose.yml', () => {
       expect([...Object.entries(services).filter(([n]) => n !== 'p9m-keys').map(([, s]) => String(s.user)), ...Object.values(BESIDE_USERS)].filter(u => u.split(':').includes(String(KEYS_UID)))).toEqual([])
       expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10008 -G p9m-keys p9m-keys/)
     })
-    it('it sees no file of the server: one folder, with the web alone', () => {
-      expect(keys.volumes).toEqual(['p9m_keys:/run/p9m-keys'])
+    it('it sees no file of the server: one folder with the web alone, and two volumes nobody else that stays up has', () => {
+      expect(keys.volumes).toEqual(['p9m_keys:/run/p9m-keys', 'p9m_keys_store:/var/lib/p9m-keys', 'p9m_keys_master:/var/lib/p9m-keys-master'])
+      for (const own of ['p9m_keys_store:', 'p9m_keys_master:']) expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(own))).sort()).toEqual(['p9m-keys', 'p9m-web-data'])
       expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_keys:'))).sort()).toEqual(['p9m', 'p9m-keys', 'p9m-web-data'])
       expect(keys.environment).toEqual({ HOME: '/tmp', P9M_KEYS_DIR: '/run/p9m-keys', EGRESS_NET: services.p9m.environment?.EGRESS_NET })
       expect(keys.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/keys/run.ts'])

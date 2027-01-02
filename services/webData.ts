@@ -114,6 +114,14 @@ export function giveKeysItsFolder(dir: string): void {
   fs.chmodSync(dir, 0o770)
 }
 
+/** p9m-keys' own two folders, the keys and what opens them: nobody else's. Throws */
+export function giveKeysItsStore(dirs: string[]): void {
+  for (const dir of dirs) {
+    fs.chownSync(dir, KEYS_UID, KEYS_UID)
+    fs.chmodSync(dir, 0o700)
+  }
+}
+
 /**
  * The key pair the web signed the registry's tokens with before 0.26: the executor has its own (executor/registryKey.ts),
  * and the registry trusts no other. The names only, so a link goes and what it points to stays.

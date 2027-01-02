@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { certsUnreadable, copyCerts, dropOldRegistryKey, giveGatewayItsFolder, giveKeysItsFolder, giveReaderItsFolders, giveWebItsFiles, unusable } from '../../services/webData'
+import { certsUnreadable, copyCerts, dropOldRegistryKey, giveGatewayItsFolder, giveKeysItsFolder, giveKeysItsStore, giveReaderItsFolders, giveWebItsFiles, unusable } from '../../services/webData'
 import { certsPresent, syncTlsConfig, tlsPair } from '../../services/tlsConfig'
 import { certPair } from '../helpers/certPair'
 
@@ -50,6 +50,12 @@ it.skipIf(!root || process.platform !== 'linux')("p9m-keys' folder: it and the w
   const dir = path.join(top, 'keys'); fs.mkdirSync(dir, { mode: 0o777 })
   for (let i = 0; i < 2; i++) giveKeysItsFolder(dir)
   expect([as(WEB, `echo x > ${dir}/web && cat ${dir}/web`), as(KEYS, `echo y > ${dir}/keys && cat ${dir}/keys`), as({ uid: 10007, gid: 10007 }, `ls ${dir}`)]).toEqual(['x\n', 'y\n', 'refused'])
+})
+
+it.skipIf(!root || process.platform !== 'linux')("p9m-keys' own folders: the web does not get in", () => {
+  const dir = path.join(top, 'keys-store'); fs.mkdirSync(dir, { mode: 0o777 })
+  for (let i = 0; i < 2; i++) giveKeysItsStore([dir])
+  expect([as({ uid: 10008, gid: 10008 }, `echo x > ${dir}/f && cat ${dir}/f`), as(WEB, `ls ${dir}`)]).toEqual(['x\n', 'refused'])
 })
 
 describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => {

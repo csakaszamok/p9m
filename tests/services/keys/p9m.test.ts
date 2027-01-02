@@ -4,7 +4,7 @@ import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { callOf, certificateProblem, checkGiven, mcpOf, serverOf } from '../../../services/keys/p9m'
 import { keysServer } from '../../../services/keys/server'
-import { Store } from '../../../services/keys/store'
+import { KeyStore } from '../../helpers/keyStore'
 import type { Api, WebOps, Which } from '../../../services/keys/wire'
 import { certPair } from '../../helpers/certPair'
 
@@ -59,7 +59,7 @@ describe('http://keys.p9m/p9m/<entry>', () => {
       let body = ''; for await (const c of req) body += c
       seen.push({ method: req.method, url: req.url, headers: req.headers, body }); (o.far ?? ((_, r) => { r.end('{"ok":true}') }))(req, res)
     }))
-    const store = new Store()
+    const store = new KeyStore()
     store.setServer(A, 'office', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null })
     const port = await listen(keysServer({
       store, lookup: async () => o.ip ?? '203.0.113.7', log: l => log.push(l),
@@ -80,7 +80,7 @@ describe('http://keys.p9m/p9m/<entry>', () => {
     const h = t.seen[0].headers
     expect([h.host, h.authorization, h.cookie, h['x-forwarded-for']]).toEqual(['p9m.example.org:8443', `Bearer ${TOKEN}`, undefined, undefined])
     expect(t.log).toEqual(['p9m-a p9m office (https://p9m.example.org:8443) GET: 200'])
-    expect(t.store.servers(A)[0].last_used).not.toBe(null)
+    expect(t.store.of(A)[0].last_used).not.toBe(null)
   })
   it('files go up and MCP messages through', async () => {
     const t = await setUp()
@@ -110,15 +110,15 @@ describe('http://keys.p9m/p9m/<entry>', () => {
   })
   it('a token that ended there: says whose part it is', async () => {
     const t = await setUp({ far: (_, r) => { r.writeHead(401).end('no') } })
-    expect(await t.ask(OWN)).toMatchObject({ status: 502, text: expect.stringContaining('Keys tab') })
+    expect(await t.ask(OWN)).toMatchObject({ status: 502, text: expect.stringContaining('under Keys') })
   })
   const B = { ...A, created: '2027-02-01T00:00:00Z' }
-  it.each<[string, (s: Store) => unknown, boolean]>([
-    ['removed', s => s.removeServer(A, 'office'), true],
+  it.each<[string, (s: KeyStore) => unknown, boolean]>([
+    ['removed', s => s.removeKey(A, 'office'), true],
     ['given anew', s => s.setServer(A, 'office', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null }), true],
     ['its sandbox removed', s => s.forget(A.name), true],
-    ['asked for by a later sandbox of its name', s => s.servers(B), true],
-    ['another entry removed', s => { s.setServer(A, 'b', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null }); s.removeServer(A, 'b') }, false],
+    ['its sandbox removed', s => s.forget(A.name), true],
+    ['another entry removed', s => { s.setServer(A, 'b', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null }); s.removeKey(A, 'b') }, false],
   ])('%s while a call is under way: it ends at once, or goes on', async (_, act, ends) => {
     let finish!: () => void, arrived!: () => void
     const there = new Promise<void>(r => { arrived = r })
@@ -130,19 +130,12 @@ describe('http://keys.p9m/p9m/<entry>', () => {
     const r = await asked
     expect([r.status, r.text.includes('removed or changed')]).toEqual(ends ? [403, true] : [200, false])
   })
-  it("an old GitHub token of its name that is forgotten leaves a later sandbox's servers", async () => {
-    const store = new Store()
-    store.setGithub(A, 'github_pat_' + 'x'.repeat(30), [{ repo: 'a/b', write: false }])
-    store.setServer(B, 'office', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null })
-    expect(store.github(B)).toBe(null)
-    expect(store.servers(B)).toHaveLength(1)
-  })
   it('an entry that is removed is gone at once; keys.p9m names those there are, without a token', async () => {
     const t = await setUp()
     const index = await (await fetch(`http://127.0.0.1:${t.port}/`)).text()
     expect(index).toContain('http://keys.p9m/p9m/office')
     expect(index).not.toContain('xxxx')
-    t.store.removeServer(A, 'office')
+    t.store.removeKey(A, 'office')
     expect((await t.ask(OWN)).status).toBe(404)
   })
 })

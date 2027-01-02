@@ -10,7 +10,7 @@ import { aboutFoot } from './aboutFoot'
 import { executor, systemCaller } from '../executor'
 
 // A user's pages in the console in either mode
-const USER_PAGES = new Set(['/', '/archived', '/settings/certificates'])
+const USER_PAGES = new Set(['/', '/archived', '/settings/keys', '/settings/certificates'])
 // With USER_CONSOLE=advanced also those whose API their token reaches (the
 // logs page checks the sandbox is theirs). All sandboxes, the Audit log and Outgoing traffic stay the admin's.
 const ADVANCED_PAGES = /^\/(overview|settings\/(tokens|ssh-keys)|sandboxes\/[^/]+\/logs)$/
