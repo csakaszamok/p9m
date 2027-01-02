@@ -40,15 +40,50 @@ term.onData(data => {
     at = to
   }
 })
-// Ctrl+C copies what is selected, as Windows' own terminal does; with nothing selected it interrupts, as ever. By the copy
-// command, which xterm answers with its selection: navigator.clipboard is there over HTTPS only, and a p9m on one's own
-// computer has none. Not on a Mac: there Cmd+C copies, and Ctrl+C is only for the shell.
+// Onto the clipboard: text, or without it what is selected. By the copy command, which xterm answers with its selection:
+// navigator.clipboard is there over HTTPS only, and a p9m on one's own computer has none. The browser does it only within
+// seconds of a key or a click, so a program nobody is working with cannot change the clipboard.
+const hint = document.querySelector('[data-term-copy]'), hintText = hint.textContent
+let given = null, hintBack
+document.addEventListener('copy', e => {
+  if (given === null) return
+  e.clipboardData.setData('text/plain', given)
+  e.preventDefault()
+  e.stopImmediatePropagation()
+}, true)
+function copy(text = null) {
+  given = text
+  const done = document.execCommand('copy')
+  given = null
+  if (done) {
+    hint.textContent = text === null ? 'Copied' : 'Copied by the program'
+    clearTimeout(hintBack)
+    hintBack = setTimeout(() => { hint.textContent = hintText }, 2000)
+  }
+  return done
+}
+// Selecting copies, once the button is let go (anywhere). A program that takes the mouse gets it, unless Shift is held.
+let selecting = false
+term.element.addEventListener('mousedown', e => { selecting = e.button === 0 && (e.shiftKey || term.modes.mouseTrackingMode === 'none') }, true)
+addEventListener('mouseup', () => {
+  if (selecting && term.hasSelection()) copy()
+  selecting = false
+})
+// What a program copies itself (Claude Code, tmux, vim): OSC 52, "<where>;<base64>". Only ever onto the clipboard: one that
+// asks what is on it ("?") gets no answer.
+term.parser.registerOscHandler(52, data => {
+  const [, where, coded] = /^([^;]*);(.+)$/s.exec(data) ?? []
+  if (!coded || coded === '?' || (where && !/[cs]/.test(where))) return true
+  try { copy(new TextDecoder().decode(Uint8Array.from(atob(coded), c => c.charCodeAt(0)))) } catch { /* not base64 */ }
+  return true
+})
+// Ctrl+C copies what is selected, as Windows' own terminal does; with nothing selected it interrupts, as ever. Not on a Mac:
+// there Cmd+C copies, and Ctrl+C is only for the shell.
 const mac = /^Mac/.test(navigator.platform)
-document.querySelector('[data-term-copy]').hidden = mac
 term.attachCustomKeyEventHandler(e => {
   if (mac || e.type !== 'keydown' || e.keyCode !== 67 || !e.ctrlKey || e.altKey || e.metaKey || !term.hasSelection()) return true
   e.preventDefault()
-  if (document.execCommand('copy')) term.clearSelection()
+  if (copy()) term.clearSelection()
   return false
 })
 addEventListener('resize', () => { fit.fit(); sendResize() })

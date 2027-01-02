@@ -43,7 +43,7 @@ With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by a
 On **Windows** with Docker Desktop, one line in PowerShell. Only this computer can reach what it installs:
 
 ```powershell
-irm https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install.ps1 | iex
+irm https://github.com/csakaszamok/p9m/releases/download/v0.28.2/install.ps1 | iex
 ```
 
 On Linux, [install it as a server](#install-on-a-server).
@@ -61,17 +61,17 @@ To remove it: `p9m uninstall`. It asks whether your sandboxes and their files go
 On a Linux host with Docker Engine and the compose plugin, no clone needed. Install [gVisor](https://csakaszamok.github.io/p9m/latest/install/#gvisor-on-a-linux-server) first. Then check the host; it changes nothing:
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.2/check-host.sh | bash -s -- dev.example.com
 ```
 
 Then:
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.2/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.2/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh | bash   # again, in p9m: what is not secure yet
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.2/check-host.sh | bash   # again, in p9m: what is not secure yet
 ```
 
 Then sign in at `http://p9m.<HOST_DOMAIN>` (by default `http://p9m.lvh.me`). Rather read the scripts before running them? Download them instead of piping them into `bash`: see [Install](https://csakaszamok.github.io/p9m/latest/install/).

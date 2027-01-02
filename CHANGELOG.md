@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.28.2] - 2027-01-02
+
+Copying out of the browser terminal: selecting is enough, in Claude Code too.
+
+### Fixed
+
+- **Selecting in the browser terminal copies:** the text is on the clipboard when you let go of the mouse button, without Ctrl+C. What a program copies itself arrives there too, so selecting in Claude Code works without Shift; until now it was lost without a word. No program can read the clipboard ([Terminal in the browser](docs/shell-and-logs.md#terminal-in-the-browser)).
+
 ## [0.28.1] - 2027-01-01
 
 A security fix for the `p9m` command on Windows, copying out of the browser terminal with Ctrl+C, a shorter Outgoing list, and current packages against known vulnerabilities.
