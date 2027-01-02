@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scrolling back in the terminal of the `claude` container has every line again:** of much output at once (thousands of lines) the browser had only the last screen. Scroll up, and the last 5000 lines are there. Close the terminal's tab and open it again once after the upgrade.
+
 ## [0.29.18-preview] - 2027-01-02
 
 A new sandbox is there within seconds, also with Claude Code, there are two templates instead of seven, and the browser terminal can read Claude's questions aloud. Before the upgrade look at `DEFAULT_TEMPLATE` in `.env`: if it names a template that is gone, change it (see *Fewer templates*).

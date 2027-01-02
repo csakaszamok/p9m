@@ -20,6 +20,19 @@ const OPTIONS = [
 ].join(' \\; ')
 /** Lines from before that a terminal coming back gets to scroll to */
 const SHOWN_AGAIN = 2000
+/**
+ * Of much output at once tmux sends its terminal only the last screen, so the lines before it cannot be scrolled to there.
+ * tmux has them: the page (ui/scrollback.js) asks for them by the first of these keys, which no keyboard has, and gets
+ * them as one sequence of its own (OSC 7701), whole or not at all; by the second it has its screen drawn again. A program
+ * on the other screen (vim) has no such lines. The page is told that it may ask by the same sequence, empty.
+ */
+const ASK_LINES = '\\e[7701~', ASK_SCREEN = '\\e[7702~', KEPT_LINES = 5000
+const LINES_ON_ASKING = `${T} source-file - 2>/dev/null <<'P9M' && printf '\\033]7701;\\007'
+set -s user-keys[0] "${ASK_LINES}"
+set -s user-keys[1] "${ASK_SCREEN}"
+bind -n User0 if -F '#{alternate_on}' '' "run-shell -b '{ printf \\"\\\\\\\\033]7701;\\"; ${T} capture-pane -p -e -J -S -${KEPT_LINES} -E -1 -t \\"#{pane_id}\\" | base64 | tr -d \\"\\\\\\\\n\\"; printf \\"\\\\\\\\007\\"; } > \\"#{client_tty}\\"'"
+bind -n User1 refresh-client
+P9M`
 
 /**
  * For the container shell's script, $s being the shell: into the session, made if there is none. What comes after it runs
@@ -36,6 +49,7 @@ sleep 0.3
 ${T} capture-pane -p -e -J -S -${SHOWN_AGAIN} -E -1 -t =p9m:
 n=$(stty size 2>/dev/null); n=\${n%% *}; while [ "\${n:-24}" -gt 0 ]; do echo; n=$((\${n:-24}-1)); done
 fi
+${LINES_ON_ASKING}
 exec ${T} attach-session -t =p9m
 fi
 fi`

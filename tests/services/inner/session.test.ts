@@ -58,6 +58,28 @@ describe.skipIf(!hasTmux)('with a real tmux', { timeout: 30_000 }, () => {
     expect(all('two')).not.toMatch(/not kept/)
   })
 
+  it('gives all its lines when the page asks, as one sequence, and types nothing for it; on the other screen it gives none', async () => {
+    open('one')
+    await vi.waitFor(() => expect(inner('list-clients')).toMatch(/p9m/), 8000)
+    browser('send-keys', '-t', 'one:', 'seq -f "sor-%g ő" 3000', 'Enter')
+    await vi.waitFor(() => expect(all('one')).toMatch(/sor-3000/), 8000)
+    const out = path.join(dir, 'out')
+    browser('pipe-pane', '-t', 'one:', `cat > ${out}`)
+    const ask = () => browser('send-keys', '-t', 'one:', '-l', '\x1b[7701~')
+    ask()
+    const got = await vi.waitFor(() => { const m = /\x1b\]7701;([A-Za-z0-9+/=]+)\x07/.exec(fs.readFileSync(out, 'utf8')); expect(m).not.toBeNull(); return Buffer.from(m![1], 'base64').toString() }, 8000)
+    for (const n of [1, 1500, 2900]) expect(got).toContain(`sor-${n} ő\n`)
+    browser('send-keys', '-t', 'one:', '-l', '\x1b[7702~')
+    await wait(300)
+    expect(all('one')).not.toMatch(/770[12]~/)
+    browser('send-keys', '-t', 'one:', 'clear; less /etc/passwd', 'Enter')
+    await vi.waitFor(() => expect(inner('display', '-p', '-t', 'p9m:', '#{alternate_on}').trim()).toBe('1'), 8000)
+    fs.writeFileSync(out, '')
+    ask()
+    await wait(700)
+    expect(fs.readFileSync(out, 'utf8')).not.toContain(']7701;')
+  })
+
   it('two at once show the same', async () => {
     open('one')
     open('two')

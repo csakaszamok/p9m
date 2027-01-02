@@ -48,6 +48,6 @@ ${faviconTag()}
 <select data-term-voice aria-label="Read Claude's questions aloud" title="Claude's questions, read aloud by this browser" hidden></select>
 <small class="muted" data-term-copy>Selecting copies; hold Shift where a program takes the mouse</small></header>
 <div data-term></div>
-<script src="/assets/xterm.js"></script><script src="/assets/addon-fit.js"></script><script src="/assets/terminal.js"></script><script src="/assets/speak.js"></script><script src="/assets/idle.js" defer></script>
+<script src="/assets/xterm.js"></script><script src="/assets/addon-fit.js"></script><script src="/assets/terminal.js"></script><script src="/assets/scrollback.js"></script><script src="/assets/speak.js"></script><script src="/assets/idle.js" defer></script>
 </body></html>`)
 })

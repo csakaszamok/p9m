@@ -46,7 +46,7 @@ The terminal can speak when Claude needs you: choose a voice at **Questions: sil
 The `claude` container of the `claude-code` template does this: its image has a Claude Code hook for it, in `/etc/claude-code/managed-settings.d/50-p9m.json`. A container made from an older image has it when it is made again from the new one. Any program can speak too, by writing the notification sequence `OSC 777`: `printf '\033]777;notify;build;The build is done\007'` (inside `tmux`, such as the `claude` container's terminal, wrapped for it: `printf '\033Ptmux;\033\033]777;notify;build;The build is done\007\033\\'`).
 
 ### Work that goes on with the tab closed
-In the `claude` container of the `claude-code` template, closing the tab ends nothing: Claude works on, and the next **Terminal** comes back to it, with the lines from before (the last 2000). Two tabs show the same terminal. Typing `exit` ends it.
+In the `claude` container of the `claude-code` template, closing the tab ends nothing: Claude works on, and the next **Terminal** comes back to it, with the lines from before (the last 2000). After much output at once, scrolling up brings the last 5000. Two tabs show the same terminal. Typing `exit` ends it.
 
 While something works there, the sandbox stays awake too, for at most 12 hours after the last terminal was closed (`SANDBOX_WORK_AWAKE`, [Settings](configuration.md)); then, or once the work is done, its usual idle time runs and it falls asleep. Sleep ends what runs in the terminal; the conversation is kept (`claude --continue`).
 
