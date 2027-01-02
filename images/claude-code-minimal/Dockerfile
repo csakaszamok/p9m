@@ -5,7 +5,7 @@ FROM ghcr.io/csakaszamok/docker:29-cli AS docker
 
 FROM ghcr.io/csakaszamok/debian-slim:trixie
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git sudo less procps openssh-client jq \
+ && apt-get install -y --no-install-recommends ca-certificates curl git sudo less procps openssh-client jq tmux \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -g 1001 docker \
  && useradd -m -u 1000 -s /bin/bash -G sudo,docker agent \
