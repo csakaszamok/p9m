@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Changed
 
+- **A new sandbox is there within seconds, also with Claude Code in it:** the New dialog no longer waits until the template's images are downloaded and unpacked, which can take minutes. The sandbox can be used at once, and its page says what is still on its way, and since when. It does not fall asleep meanwhile, and goes on after a restart of Purgatorium. In the API this is `stack_in_background: true`; without it a create waits, as before.
 - **Fewer templates:** a new sandbox starts from `empty` or `claude-code`. `claude-code` is now the slim image, until now `claude-code-minimal`: a download of about 290 MB instead of 780, which on `gvisor` is unpacked far sooner. Portainer and the TCP demo are [examples to start in a sandbox](docs/runtimes-templates.md#what-used-to-be-a-template) with a password of your own, and the docs say how to add ECC to Claude Code. Sandboxes made from a removed template work on, and their backups and copies stay good. If `DEFAULT_TEMPLATE` in `.env` names one (`portainer`, `tcp-demo`, `claude-code-minimal` or `claude-code-ecc`), change it: until then a create that names no template is refused, and the message says what to set. `starter` is no longer listed; a create can still name it.
 
 ### Fixed

@@ -47,6 +47,8 @@ export interface Busy {
   startUnderWay?: true
   /** Asleep since the whole server is being stopped: its next start wakes it, nothing else does by itself */
   paused?: true
+  /** Its starter stack is still on its way, or failed (starterStack.ts) */
+  stack?: { since: number; error?: string }
   job?: 'backup' | 'restore'
   asked?: 'backup' | 'restore'
   /** Its last start (ms): not cleared, so this alone does not mean that anything is under way */

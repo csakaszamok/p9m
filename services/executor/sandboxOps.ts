@@ -27,6 +27,7 @@ import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { asCreate, creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
+import { bringStackUp } from './starterStack'
 import { ExecutorError } from './errors'
 import { dropInner } from './innerLink'
 import { claimName, nameRemoved, refuseOthersName } from './nameOwners'
@@ -572,7 +573,7 @@ export const sandboxOps = {
     return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, disk, restoreJob, mounts, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, stackInBackground, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, disk, restoreJob, mounts, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
     const name = sandboxName(rawName), dir = newSandboxDir(owner, name)
     // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
     const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
@@ -585,7 +586,8 @@ export const sandboxOps = {
     }, async () => { theirs = await makeItTheirs(dir, { name, ownerKeys, sshKeys }) })
     const { incarnation, registryPassword, sshPrivateKey } = theirs
 
-    if (innerText !== undefined) {
+    const later = innerText !== undefined && stackInBackground === true
+    if (innerText !== undefined && !later) {
       const project = template.inner_project_name ?? 'inner'
       // docker compose runs in the sandbox (see composeUpInner)
       const tries = await composeUpInner(name, project, { exec: execRun })
@@ -593,7 +595,7 @@ export const sandboxOps = {
     }
 
     // The apps the inner compose publishes: none without a starter stack
-    const expected = innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
+    const expected = innerText === undefined || later ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
     // For a restore as new: held for its job before the create answers or its start is announced, under the name's
     // create (no other start or delete of it meanwhile), until its data is loaded. Only once it is made: a hold refuses
@@ -607,6 +609,7 @@ export const sandboxOps = {
     }
     console.log(`[create] ${name} made in ${timer.summary()}${notFromPool ? `, not from the pool: ${notFromPool}` : ''}`)
     const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
+    if (later) bringStackUp(name, dir, template.inner_project_name ?? 'inner', incarnation)
 
     return {
       name,
@@ -621,7 +624,7 @@ export const sandboxOps = {
       extras,
       ...(sshPrivateKey ? { ssh_private_key: sshPrivateKey } : {}),
       // Nothing was deployed on its Docker, so nobody has waited for it
-      ...(certs && innerText === undefined ? { docker_starting: true as const } : {}),
+      ...(certs && (innerText === undefined || later) ? { docker_starting: true as const } : {}),
       expected,
       tunnel: hasFrps && innerText !== undefined,
     }

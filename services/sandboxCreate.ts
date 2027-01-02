@@ -36,7 +36,7 @@ export const NAME_REFUSED = 'name is not taken any more: the server names a new 
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>, { restoreJob }: { restoreJob?: string } = {}): Promise<Response> {
   // A restore goes on when whoever asked for it signed out: only facts of the host are asked for here
   const asks = restoreJob === undefined ? p : systemCaller('summary')
-  const { name, runtime, template, ssh_keys, cpus, memory, disk, create_inner_stack, idle_timeout, deep_sleep_after, title } = body as { title?: unknown; name?: string; runtime?: unknown; template?: unknown; ssh_keys?: unknown; cpus?: unknown; memory?: unknown; disk?: unknown; create_inner_stack?: boolean; idle_timeout?: unknown; deep_sleep_after?: unknown }
+  const { name, runtime, template, ssh_keys, cpus, memory, disk, create_inner_stack, stack_in_background, idle_timeout, deep_sleep_after, title } = body as { title?: unknown; stack_in_background?: unknown; name?: string; runtime?: unknown; template?: unknown; ssh_keys?: unknown; cpus?: unknown; memory?: unknown; disk?: unknown; create_inner_stack?: boolean; idle_timeout?: unknown; deep_sleep_after?: unknown }
 
   // The admin can make one for someone else (a copy of their sandbox, scripts/clone-sandbox.mjs); it counts as the admin's create
   const requestedOwner = body.owner
@@ -135,6 +135,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     return Response.json({ error: 'this runtime runs no Docker: only the empty template' }, { status: 400 })
   }
   const innerStack = hasServices && create_inner_stack !== false
+  if (stack_in_background !== undefined && typeof stack_in_background !== 'boolean') return Response.json({ error: 'stack_in_background must be true or false' }, { status: 400 })
   let sshKeys: string[] | undefined
   if (ssh_keys !== undefined) {
     if (!Array.isArray(ssh_keys) || ssh_keys.some(k => typeof k !== 'string')) return Response.json({ error: 'ssh_keys must be a list of public keys' }, { status: 400 })
@@ -168,7 +169,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
 
   try {
     // The executor picks the name; a restore has its own
-    const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(diskLimit !== undefined ? { disk: diskLimit } : {}), ...(mounts ? { mounts } : {}), ...(restoreJob ? { restoreJob } : {}) })
+    const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, ...(innerStack && stack_in_background ? { stackInBackground: true } : {}), idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(diskLimit !== undefined ? { disk: diskLimit } : {}), ...(mounts ? { mounts } : {}), ...(restoreJob ? { restoreJob } : {}) })
     recordSandboxCreated(owner)
     // It is made: without its title it is a whole sandbox all the same
     if (called.title) await executor().call(p, 'sandbox.setTitle', { name: result.name, title: called.title })

@@ -55,6 +55,8 @@ export async function busyOf(name: string): Promise<Busy | undefined> {
   if (isRemoving(name)) busy.removing = true
   if (startUnderWay(`${sandboxDir(name) ?? `${sandboxParent(name)}/${name}`}/docker-compose.yml`)) busy.startUnderWay = true
   if (isPaused(name)) busy.paused = true
+  const stack = (await import('./starterStack')).stackToCome(name)
+  if (stack) busy.stack = stack
   const woken = wokenAtOf(name)
   if (woken !== undefined) busy.wokenAt = woken
   return Object.keys(busy).length ? busy : undefined
