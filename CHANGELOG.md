@@ -4,8 +4,20 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Take this version's `docker-compose.yml`: the service of the keys has two volumes now, and without them keeps nothing. The tokens given on the **Keys** tab until now were in memory only: give them again after the upgrade, this time for good.
+
+### Added
+
+- **Keys: one list for all your tokens and passwords,** under Settings → Keys. Besides GitHub and other p9m servers now **any web service** with a token: give its address, and tick which of your sandboxes may use it. The sandbox asks `http://keys.p9m/web/<name>/`, and Purgatorium puts the token on outside. What is no web API, such as a database password, can be there too; that the sandbox gets to see, and the page says so. See [Keys](docs/keys.md).
+
+### Changed
+
+- **Keys stay after a restart and an upgrade:** they are kept encrypted on the server's disk, no longer in memory only.
+- **A sandbox's Keys tab shows your keys with a tick at those it may use.** In the API `/keys` and `/sandboxes/:name/keys/:id` take the place of `/sandboxes/:name/keys/github` and `/sandboxes/:name/keys/p9m/:entry`; in the audit log `keys.add`, `keys.change`, `keys.remove` and `keys.use` that of `keys.github.set`, `keys.github.remove`, `keys.server.set` and `keys.server.remove`.
+
 ### Fixed
 
+- **A client certificate for another p9m server can be given:** until now every one was refused, with the message that the service does not answer.
 - **Scrolling back in the terminal of the `claude` container has every line again:** of much output at once (thousands of lines) the browser had only the last screen. Scroll up, and the last 5000 lines are there. Close the terminal's tab and open it again once after the upgrade.
 
 ## [0.29.18-preview] - 2027-01-02

@@ -31,6 +31,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET backups': off('a page: the backups list (dates and sizes); what it does is POST backups'),
   'GET desktop/choose': off('a page: the sandbox picker of a desktop session request; the choice is POST desktop/choose'),
   'GET settings/ssh-keys': off(PAGE),
+  'GET settings/keys': off(PAGE),
   'GET settings/tokens': off(PAGE),
   'GET settings/certificates': off(PAGE),
   'GET archived': off('a page; its data comes from GET /archives'),
@@ -193,12 +194,13 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
   // it (cleaned, at most 200 characters), never read as anything but text. Asks from inside are written by audit.ts
   'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason', 'by'] },
-  // The tokens a sandbox may use without having them: which repositories, never a token
-  'GET sandboxes/[name]/keys': off('which repositories a token is kept for and since when; the token is never in it'),
-  'PUT sandboxes/[name]/keys/github': { action: 'keys.github.set', target: sandbox, detail: ['repositories', 'write', 'new_token'] },
-  'DELETE sandboxes/[name]/keys/github': { action: 'keys.github.remove', target: sandbox },
-  'PUT sandboxes/[name]/keys/p9m/[entry]': { action: 'keys.server.set', target: sandbox, detail: ['entry', 'address', 'sandbox', 'certificate'] },
-  'DELETE sandboxes/[name]/keys/p9m/[entry]': { action: 'keys.server.remove', target: sandbox, detail: ['entry'] },
+  // The users' keys: which there are, what for and for whom, never a secret
+  'GET keys': off("the caller's keys: names, what for and since when; a secret is never in it"),
+  'POST keys': { action: 'keys.add', detail: ['key', 'kind', 'sandboxes', 'address', 'repositories', 'write', 'new_secret'] },
+  'PUT keys/[id]': { action: 'keys.change', target: { kind: 'key', param: 'id' }, detail: ['key', 'kind', 'sandboxes', 'address', 'repositories', 'write', 'new_secret'] },
+  'DELETE keys/[id]': { action: 'keys.remove', target: { kind: 'key', param: 'id' }, detail: ['key'] },
+  'GET sandboxes/[name]/keys': off('which keys a sandbox may use; a secret is never in it'),
+  'PUT sandboxes/[name]/keys/[id]': { action: 'keys.use', target: sandbox, detail: ['key', 'use'] },
   'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
   // never: the admin's own list as it is now, its count first (a detail is cut at 512 characters); base: how many
   'PUT egress/settings': { action: 'egress.settings', detail: ['base', 'never', 'new_mode', 'owners_may_monitor'] },

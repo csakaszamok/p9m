@@ -24,12 +24,12 @@ export function say(res: http.ServerResponse, status: number, error: string): nu
   return status
 }
 
-export const NO_TOKEN = "GitHub shows this to nobody without a token. Is the repository on the list of the sandbox's Keys tab in Purgatorium? Its owner gives the token there, again after each restart of Purgatorium"
-export const OLD_TOKEN = "GitHub does not take the token of this sandbox any more: its owner gives a new one on the sandbox's Keys tab in Purgatorium"
+export const NO_TOKEN = "GitHub shows this to nobody without a token. Is the repository on a key of this sandbox? Its owner gives it under Keys in Purgatorium, and ticks this sandbox there"
+export const OLD_TOKEN = "GitHub does not take the token of this sandbox any more: its owner gives a new one under Keys in Purgatorium"
 
-export const NO_WRITE = "GitHub does not let this sandbox's token push to this repository. At GitHub the token has to be for this repository, with Contents: Read and write; its owner changes it there, or gives another on the sandbox's Keys tab in Purgatorium"
+export const NO_WRITE = "GitHub does not let this sandbox's token push to this repository. At GitHub the token has to be for this repository, with Contents: Read and write; its owner changes it there, or gives another under Keys in Purgatorium"
 
-export const TAKEN = "The token of this sandbox was removed or changed meanwhile, or what it may do with this repository: see the sandbox's Keys tab in Purgatorium"
+export const TAKEN = "The token of this sandbox was removed or changed meanwhile, or what it may do with this repository: see Keys in Purgatorium"
 
 /** status: what the sandbox got. github: what GitHub answered, null for nothing. sent: the bytes of the request */
 export interface Done { status: number; github: number | null; sent: number }

@@ -107,7 +107,7 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     await login().call('tokens.forget', { sandbox: name })
     // Not waited for: nothing could use it, since a new one of the name is another sandbox, and a service that hangs must
     // not hold up a removal
-    void keys().call('forget', { name }).catch(() => console.warn(`[keys] ${name}: removed, but p9m-keys does not answer: a token it had stays in its memory until it restarts`))
+    void keys().call('forget', { name }).catch(() => console.warn(`[keys] ${name}: removed, but p9m-keys does not answer: its owner's keys still name it. No later sandbox of that name can use them`))
     current.delete(name)
     // Whose it was: a new one's folder can be the same one, also another user's (ownerDirName)
     forgetSandboxDir(name)

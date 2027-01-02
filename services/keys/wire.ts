@@ -1,7 +1,7 @@
 import { arrayOf, bool, nullable, object, str, type Check } from '../executor/schema'
-import { ENTRY_NAME, P9M_TOKEN } from './p9m'
-import { repoOf } from './request'
-import type { GithubView, P9mView } from './store'
+import { GIVEN, REPO_NAME, type Given } from './given'
+import { ENTRY_NAME } from './p9m'
+import type { KeyView, Tick } from './store'
 
 /**
  * Between the web and p9m-keys, over two Unix sockets in a folder only the two of them mount. The web says which sandbox an
@@ -26,48 +26,39 @@ export interface WebOps {
   /** Whether this sandbox's firewall lets it connect there: asked when its owner gives a server, before anything is sent to it */
   may: { in: Which & { host: string; port: number; address: string }; out: boolean }
 }
-/** Another p9m server, as its owner gives it: an address, a token limited to one sandbox there, and a program's client
- * certificate with its key for a server that asks for one */
-export type P9mGiven = { address: string; token: string; certificate: string | null }
-/** The web asks p9m-keys */
+/** The web asks p9m-keys. A key is its owner's: every call names them */
 export interface KeysOps {
-  'github.get': { in: Which; out: GithubView | null }
-  /** token null: the one that is there stays. false: there is none to keep */
-  'github.set': { in: Which & { token: string | null; repos: Repo[] }; out: boolean }
-  'github.remove': { in: Which; out: boolean }
-  'servers.list': { in: Which; out: P9mView[] }
-  /** It asks the server whose token that is first. error: why it is not kept */
-  'servers.set': { in: Which & P9mGiven & { entry: string }; out: { error: string } | { address: string; sandbox: string } }
-  'servers.remove': { in: Which & { entry: string }; out: boolean }
-  /** The sandbox of this name was removed: nothing given for it is kept */
+  /** problem: the keys on the disk do not open, so none is here and none is taken */
+  'keys.list': { in: { owner: string }; out: { problem: string | null; keys: KeyView[] } }
+  /** id null: a new one. given null: its name and sandboxes change, the secret and what it is for stay. Another p9m server is
+   * asked whose token that is first. error: why it is not kept */
+  'keys.set': { in: { owner: string; id: string | null; name: string; uses: Tick[]; given: Given | null }; out: { error: string } | { id: string } }
+  'keys.remove': { in: { owner: string; id: string }; out: boolean }
+  /** Whether this sandbox may use it. false: there is no such key */
+  'keys.use': { in: Which & { id: string; use: boolean }; out: boolean }
+  /** The sandbox of this name was removed: no key is for it any more */
   'forget': { in: { name: string }; out: boolean }
 }
 
 export interface Api<Ops> { call<K extends keyof Ops & string>(op: K, args: Ops[K] extends { in: infer I } ? I : never): Promise<Ops[K] extends { out: infer O } ? O : never> }
 
-/** What a fine-grained personal access token looks like. A classic one (ghp_) opens everything its user can: not taken */
-export const GITHUB_TOKEN = /^github_pat_[A-Za-z0-9_]{20,300}$/
-export const REPOS_MAX = 50
-export const CERTIFICATE_MAX = 16 * 1024
-
 const IP = str(/^[0-9.]+$/, 15)
 const PORT: Check<number> = (v, at) => typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 65536 ? { ok: true, value: v } : { ok: false, rule: `${at}: not a port` }
-const repo: Check<string> = (v, at) => typeof v === 'string' && repoOf(v) === v ? { ok: true, value: v } : { ok: false, rule: `${at}: not a repository` }
 const NAME = str(/^[a-z0-9][a-z0-9_-]*$/, 128)
 const WHICH = { name: NAME, owner: str(undefined, 320), created: str(/^.+$/, 64) }
 
 export const WEB_SCHEMAS: { [K in keyof WebOps]: Check<WebOps[K]['in']> } = {
   who: object<WebOps['who']['in']>({ ip: IP, reach: nullable(object<{ host: string; port: number; address: string }>({ host: str(/^[a-z0-9._-]+$/, 253), port: PORT, address: IP })) }),
   may: object<WebOps['may']['in']>({ ...WHICH, host: str(/^[a-z0-9._-]+$/, 253), port: PORT, address: IP }),
-  pushed: object<Pushed>({ ...WHICH, repo, result: str(/^(sent|refused|broken off|GitHub \d{3})$/, 20) }),
+  pushed: object<Pushed>({ ...WHICH, repo: REPO_NAME, result: str(/^(sent|refused|broken off|GitHub \d{3})$/, 20) }),
 }
+const ID = str(/^[0-9a-f-]{36}$/, 36), OWNER = str(undefined, 320)
+export const USES_MAX = 200
 export const KEYS_SCHEMAS: { [K in keyof KeysOps]: Check<KeysOps[K]['in']> } = {
-  'github.get': object<Which>(WHICH),
-  'github.set': object<KeysOps['github.set']['in']>({ ...WHICH, token: nullable(str(GITHUB_TOKEN, 400)), repos: arrayOf(object<Repo>({ repo, write: bool }), REPOS_MAX) }),
-  'github.remove': object<Which>(WHICH),
-  'servers.list': object<Which>(WHICH),
-  'servers.set': object<KeysOps['servers.set']['in']>({ ...WHICH, entry: str(ENTRY_NAME, 32), address: str(undefined, 300), token: str(P9M_TOKEN, 47), certificate: nullable(str(undefined, CERTIFICATE_MAX)) }),
-  'servers.remove': object<KeysOps['servers.remove']['in']>({ ...WHICH, entry: str(ENTRY_NAME, 32) }),
+  'keys.list': object<{ owner: string }>({ owner: OWNER }),
+  'keys.set': object<KeysOps['keys.set']['in']>({ owner: OWNER, id: nullable(ID), name: str(ENTRY_NAME, 32), uses: arrayOf(object<Tick>({ name: NAME, created: WHICH.created }), USES_MAX), given: nullable(GIVEN) }),
+  'keys.remove': object<KeysOps['keys.remove']['in']>({ owner: OWNER, id: ID }),
+  'keys.use': object<KeysOps['keys.use']['in']>({ ...WHICH, id: ID, use: bool }),
   'forget': object<{ name: string }>({ name: NAME }),
 }
 /** What an answer has to be before p9m-keys goes by it */

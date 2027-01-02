@@ -4,7 +4,7 @@ import https from 'node:https'
 import { inRanges, isAddress, normalName, PRIVATE_RANGES } from '../egress/addresses'
 import { say, type Connect } from './forward'
 import type { Refusal } from './request'
-import type { P9mGiven } from './wire'
+import type { P9mGiven } from './given'
 
 /**
  * Another p9m server, as a sandbox reaches it at http://keys.p9m/p9m/<entry>: the calls below and its /mcp, with a token its
@@ -15,7 +15,6 @@ import type { P9mGiven } from './wire'
 /** An access token as p9m makes it (services/tokens.ts). ADMIN_TOKEN has no such form */
 export const P9M_TOKEN = /^p9m_[A-Za-z0-9_-]{43}$/
 export const ENTRY_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/
-export const ENTRIES_MAX = 20
 const SANDBOX = /^[a-z0-9][a-z0-9_-]{0,127}$/
 
 export interface Server { host: string; port: number }
@@ -75,7 +74,7 @@ export function p9mPath(url: string): { entry: string; rest: string } | null {
   return m && { entry: m[1], rest: m[2] ?? '/' }
 }
 
-const NOT_HERE: Refusal = { status: 403, error: 'Purgatorium does not pass this call on. What goes through is in its documentation (Tokens the sandbox never has)' }
+const NOT_HERE: Refusal = { status: 403, error: 'Purgatorium does not pass this call on. What goes through is in its documentation (Keys)' }
 
 /** The call made anew from its parts, for the sandbox the token is limited to; or why it does not go through */
 export function callOf(method: string, rest: string, sandbox: string): { path: string; mcp: boolean } | Refusal {
@@ -118,7 +117,7 @@ const options = (to: To, method: string, path: string, headers: http.OutgoingHtt
 })
 
 /** Why a connection came to nothing. Only the error's code: its text can quote what the server sent */
-function whyNot(err: unknown, s: Server): string {
+export function whyNot(err: unknown, s: Server): string {
   const code = String((err as { code?: unknown })?.code ?? '')
   if (/CERT|SELF_SIGNED|UNABLE_TO_|TLS_/.test(code) && !/^ERR_SSL_/.test(code)) return `The certificate of ${addressText(s)} does not count for that name here (${code.slice(0, 60)})`
   if (/^ERR_SSL_|ECONNRESET/.test(code)) return `${addressText(s)} ended the connection. If it lets nobody in without a client certificate, the entry needs a program's certificate too`
@@ -190,7 +189,7 @@ function messageOf(req: http.IncomingMessage): Promise<string | null> {
   })
 }
 
-const TAKEN = "The token for this server was removed or changed meanwhile: see the sandbox's Keys tab in Purgatorium"
+const TAKEN = "The token for this server was removed or changed meanwhile: see Keys in Purgatorium"
 
 /** The call to the server and its answer back. The status the sandbox got; never rejects.
  * taken: the owner took the entry away, so it ends at once */
@@ -227,7 +226,7 @@ export async function forwardP9m(call: { path: string; mcp: boolean }, to: To, r
     up.on('response', back => {
       const status = back.statusCode ?? 502
       if (status < 200 || (status >= 300 && status < 400)) { back.resume(); return end(502, `${addressText(to.server)} sent this elsewhere: that is not followed`) }
-      if (status === 401) { back.resume(); return end(502, `${addressText(to.server)} does not take the token any more: the sandbox's owner gives a new one on the Keys tab in Purgatorium`) }
+      if (status === 401) { back.resume(); return end(502, `${addressText(to.server)} does not take the token any more: the sandbox's owner gives a new one under Keys in Purgatorium`) }
       res.writeHead(status, only(back.headers, DOWN))
       back.on('error', () => res.destroy())
       back.on('aborted', () => res.destroy())

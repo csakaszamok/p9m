@@ -4,7 +4,8 @@ import type { Check } from '../executor/schema'
 import { readBody } from '../http'
 import type { Api } from './wire'
 
-const BODY_MAX = 32 * 1024
+// A certificate and its key, or a long password, and the sandboxes it is for
+const BODY_MAX = 128 * 1024
 const CONNECTIONS = 256
 const ANSWER_MS = 5_000
 

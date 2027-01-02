@@ -4,41 +4,54 @@ import { egressActive, gatewayOf } from '../egress/gateways'
 import { bodyOf, errorResponse } from '../egress/route'
 import { EgressError } from '../egress/rules'
 import { requirePrincipal, type Principal } from '../principal'
+import { CERTIFICATE_MAX, GITHUB_TOKEN, givenProblem, REPOS_MAX, VALUE_MAX, type Given } from './given'
 import { repoOf } from './request'
-import { certificateProblem, ENTRY_NAME, P9M_TOKEN, serverOf } from './p9m'
-import type { GithubView, P9mView } from './store'
+import { ENTRY_NAME, P9M_TOKEN } from './p9m'
+import type { KeyView, Tick, WebAuth } from './store'
 import { keys, which } from './web'
-import { CERTIFICATE_MAX, GITHUB_TOKEN, REPOS_MAX, type KeysOps, type Repo, type Which } from './wire'
+import { USES_MAX, type KeysOps, type Repo, type Which } from './wire'
 
-/** What the Keys tab shows: never a token */
-export interface KeysView {
-  /** gateway: the sandbox has none, so nothing reaches p9m-keys from it; service: p9m-keys does not answer */
-  available: 'yes' | 'gateway' | 'service'
-  github: GithubView | null
-  /** The other p9m servers it may use */
-  p9m: P9mView[]
+/** A key as the page shows it: never its secret. sandboxes: the names of those that may use it */
+export type KeyOut = Omit<KeyView, 'uses'> & { sandboxes: string[] }
+/** The user's list. available: service: p9m-keys does not answer; locked: the keys on the disk do not open */
+export interface KeysView { available: 'yes' | 'service' | 'locked'; keys: KeyOut[] }
+/** A sandbox's Keys tab */
+export interface SandboxKeysView {
+  /** gateway: the sandbox has none, so nothing reaches p9m-keys from it */
+  available: KeysView['available'] | 'gateway'
+  /** Its owner sees all their keys, an admin those it may use */
+  keys: Array<Omit<KeyOut, 'sandboxes'> & { use: boolean }>
   /** set: its owner alone; remove: an admin too */
   may: { set: boolean; remove: boolean }
 }
 
-const SESSION_ONLY = "A sandbox's tokens are given in Purgatorium, signed in: no token can, ADMIN_TOKEN included"
-const OWNER_ONLY = "Only the sandbox's owner gives it a token"
-const DOWN = "The service that holds the tokens (p9m-keys) does not answer. After an upgrade: is this version's docker-compose.yml in place?"
+const SESSION_ONLY = 'Keys are given in Purgatorium, signed in: no token can, ADMIN_TOKEN included'
+const OWNER_ONLY = "Only the sandbox's owner lets it use a key"
+const DOWN = "The service that holds the keys (p9m-keys) does not answer. After an upgrade: is this version's docker-compose.yml in place?"
+const GONE = 'This key is not here any more'
 
-/** A route of the Keys tab: a browser session only, the owner's or an admin's. Someone else's sandbox is as a missing one */
-export async function keysRoute(req: Request, run: (w: Which, p: Principal) => Promise<KeysView>): Promise<Response> {
+/** A route of the keys: a browser session only. An answer is never kept by a browser */
+async function route(req: Request, run: (p: Principal) => Promise<unknown>): Promise<Response> {
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   if (p.via !== 'session') return Response.json({ error: SESSION_ONLY }, { status: 403 })
-  const name = new URL(req.url).pathname.split('/')[2]
-  try {
-    await getOwnedMeta(p, name)
-    const w = which(name)
-    if (!w) throw new Error(`Sandbox not found: ${name}`)
-    return Response.json(await run(w, p), { headers: { 'cache-control': 'no-store' } })
-  } catch (err) {
-    return errorResponse(err)
-  }
+  try { return Response.json(await run(p), { headers: { 'cache-control': 'no-store' } }) } catch (err) { return errorResponse(err) }
+}
+/** The user's own list */
+export const keysRoute = (req: Request, run: (p: Principal) => Promise<KeysView>): Promise<Response> => route(req, run)
+/** A sandbox's: its owner's or an admin's. Someone else's is as a missing one */
+export const sandboxKeysRoute = (req: Request, run: (w: Which, p: Principal) => Promise<SandboxKeysView>): Promise<Response> => route(req, async p => {
+  const name = part(req, 2)
+  await getOwnedMeta(p, name)
+  const w = which(name)
+  if (!w) throw new Error(`Sandbox not found: ${name}`)
+  return run(w, p)
+})
+const part = (req: Request, n: number): string => new URL(req.url).pathname.split('/')[n] ?? ''
+const idOf = (req: Request, n: number): string => {
+  const id = part(req, n)
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new EgressError(404, GONE)
+  return id
 }
 
 /** p9m-keys' answer. Its own words for why not go to the log alone */
@@ -49,16 +62,28 @@ async function ask<K extends keyof KeysOps>(op: K, args: KeysOps[K]['in']): Prom
   }
 }
 
-export async function keysView(w: Which, p: Principal): Promise<KeysView> {
-  const may = { set: w.owner === p.sub, remove: w.owner === p.sub || p.role === 'admin' }
-  if (!egressActive() || !gatewayOf(w.name)) return { available: 'gateway', github: null, p9m: [], may }
-  try { return { available: 'yes', github: await ask('github.get', w), p9m: await ask('servers.list', w), may } } catch { return { available: 'service', github: null, p9m: [], may } }
+/** Ticked for a sandbox that is there now, and is still this user's */
+const stands = (owner: string) => (u: Tick): boolean => { const w = which(u.name); return w !== null && w.owner === owner && w.created === u.created }
+const outOf = (owner: string) => ({ uses, ...k }: KeyView): KeyOut => ({ ...k, sandboxes: uses.filter(stands(owner)).map(u => u.name) })
+
+export async function keysView(p: Principal): Promise<KeysView> {
+  let r: KeysOps['keys.list']['out']
+  try { r = await ask('keys.list', { owner: p.sub }) } catch { return { available: 'service', keys: [] } }
+  return { available: r.problem ? 'locked' : 'yes', keys: r.keys.map(outOf(p.sub)) }
 }
 
-/** PUT: {token?, repos}; a repository as owner/name, or {repo, write}: reading unless write is true. Nothing of a token is ever in an answer, the log or the audit log */
-export async function setGithub(req: Request, w: Which, p: Principal): Promise<KeysView> {
-  if (w.owner !== p.sub) throw new EgressError(403, OWNER_ONLY)
-  const { token, repos: given } = await bodyOf(req)
+export async function sandboxKeysView(w: Which, p: Principal): Promise<SandboxKeysView> {
+  const may = { set: w.owner === p.sub, remove: w.owner === p.sub || p.role === 'admin' }
+  let r: KeysOps['keys.list']['out']
+  try { r = await ask('keys.list', { owner: w.owner }) } catch { return { available: 'service', keys: [], may } }
+  const list = r.keys.map(({ uses, ...k }) => ({ ...k, use: uses.some(u => u.name === w.name && u.created === w.created) }))
+  return { available: r.problem ? 'locked' : !egressActive() || !gatewayOf(w.name) ? 'gateway' : 'yes', keys: may.set ? list : list.filter(k => k.use), may }
+}
+
+/** The count first: a detail is cut at 512 characters */
+const counted = (names: string[]) => names.length ? `${names.length}: ${names.join(', ')}` : '0'
+
+function reposOf(given: unknown): Repo[] {
   if (!Array.isArray(given) || !given.length) throw new EgressError(400, 'Name at least one repository: owner/repository')
   const list = new Map<string, boolean>()
   given.forEach((g: unknown, i) => {
@@ -70,52 +95,91 @@ export async function setGithub(req: Request, w: Which, p: Principal): Promise<K
     if ((list.get(repo) ?? write) !== write) throw new EgressError(400, `${repo} is listed twice, for reading only and for writing: leave it in one place`)
     list.set(repo, write)
   })
-  const repos: Repo[] = [...list].map(([repo, write]) => ({ repo, write }))
-  if (repos.length > REPOS_MAX) throw new EgressError(400, `At most ${REPOS_MAX} repositories`)
-  if (token !== undefined && (typeof token !== 'string' || !GITHUB_TOKEN.test(token))) {
-    throw new EgressError(400, typeof token === 'string' && /^gh[a-z]_/.test(token)
-      ? 'This is not a fine-grained token. A classic one (ghp_…) opens everything its user can reach: make a fine-grained one at GitHub, for these repositories only'
-      : 'This is not a fine-grained GitHub token: it begins with github_pat_')
+  if (list.size > REPOS_MAX) throw new EgressError(400, `At most ${REPOS_MAX} repositories`)
+  return [...list].map(([repo, write]) => ({ repo, write }))
+}
+
+function authOf(a: unknown): WebAuth {
+  const { as = 'bearer', user, header } = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>
+  if (as === 'bearer') return { as }
+  if (as === 'basic' && typeof user === 'string' && user.length <= 320) return { as, user }
+  if (as === 'header' && typeof header === 'string' && header.length <= 64) return { as, header }
+  throw new EgressError(400, 'auth is {"as": "bearer"}, {"as": "basic", "user": "…"} or {"as": "header", "header": "X-Api-Key"}')
+}
+
+/** The secret and what it is for, from a body. Nothing of a secret is ever in an error, the log or the audit log */
+function givenOf(b: Record<string, unknown>, fresh: boolean): Given {
+  const text = (v: unknown, max: number, error: string): string => { if (typeof v !== 'string' || !v || v.length > max) throw new EgressError(400, error); return v }
+  const address = () => text(b.address, 300, 'Give the address: https:// and the name of the server')
+  let g: Given
+  switch (b.kind) {
+    case 'github': {
+      const repos = reposOf(b.repos)
+      if (b.token === undefined && !fresh) { g = { kind: 'github', token: null, repos }; break }
+      if (typeof b.token !== 'string' || !GITHUB_TOKEN.test(b.token)) {
+        throw new EgressError(400, typeof b.token === 'string' && /^gh[a-z]_/.test(b.token)
+          ? 'This is not a fine-grained token. A classic one (ghp_…) opens everything its user can reach: make a fine-grained one at GitHub, for these repositories only'
+          : 'This is not a fine-grained GitHub token: it begins with github_pat_')
+      }
+      g = { kind: 'github', token: b.token, repos }
+      break
+    }
+    case 'p9m': {
+      if (typeof b.token !== 'string' || !P9M_TOKEN.test(b.token)) throw new EgressError(400, 'This is not an access token of a p9m server: it begins with p9m_. An ADMIN_TOKEN is not taken: it opens everything there')
+      const certificate = b.certificate === undefined || b.certificate === null ? null : text(b.certificate, CERTIFICATE_MAX, 'Not a .pem file with a client certificate and its key')
+      g = { kind: 'p9m', address: address(), token: b.token, certificate }
+      break
+    }
+    case 'web': g = { kind: 'web', address: address(), auth: authOf(b.auth), token: text(b.token, 8192, 'The token is missing, or longer than 8192 characters') }; break
+    case 'plain': g = { kind: 'plain', value: text(b.value, VALUE_MAX, `The secret is missing, or longer than ${VALUE_MAX} characters`) }; break
+    default: throw new EgressError(400, 'kind is github, p9m, web or plain')
   }
-  addAuditDetail({ repositories: counted(repos), write: counted(repos.filter(r => r.write)), new_token: token !== undefined })
-  if (!await ask('github.set', { ...w, token: token ?? null, repos })) throw new EgressError(409, 'No token is kept for this sandbox any more: give it again')
-  return keysView(w, p)
-}
-
-/** The count first: a detail is cut at 512 characters */
-const counted = (repos: Repo[]) => repos.length ? `${repos.length}: ${repos.map(r => r.repo).join(', ')}` : '0'
-
-export async function removeGithub(w: Which, p: Principal): Promise<KeysView> {
-  await ask('github.remove', w)
-  return keysView(w, p)
-}
-
-const entryOf = (req: Request): string => {
-  const entry = new URL(req.url).pathname.split('/')[5] ?? ''
-  if (!ENTRY_NAME.test(entry)) throw new EgressError(400, 'The name is of a-z, 0-9 and -, at most 32: it is part of an address in the sandbox')
-  return entry
-}
-
-/** PUT: {address, token, certificate?}: all of it each time, so that no token goes to an address it was not given for */
-export async function setServer(req: Request, w: Which, p: Principal): Promise<KeysView> {
-  if (w.owner !== p.sub) throw new EgressError(403, OWNER_ONLY)
-  const entry = entryOf(req), { address, token, certificate = null } = await bodyOf(req)
-  const server = typeof address === 'string' && address.length <= 300 ? serverOf(address) : { error: 'Give the address of the server: https://p9m.example.com' }
-  if ('error' in server) throw new EgressError(400, server.error)
-  if (typeof token !== 'string' || !P9M_TOKEN.test(token)) throw new EgressError(400, 'This is not an access token of a p9m server: it begins with p9m_. An ADMIN_TOKEN is not taken: it opens everything there')
-  if (certificate !== null && (typeof certificate !== 'string' || certificate.length > CERTIFICATE_MAX)) throw new EgressError(400, 'Not a .pem file with a client certificate and its key')
-  const problem = certificate === null ? null : certificateProblem(certificate)
+  const problem = givenProblem(g)
   if (problem) throw new EgressError(400, problem)
-  const done = await ask('servers.set', { ...w, entry, address: address as string, token, certificate })
-  addAuditDetail({ entry, address: `https://${server.host}:${server.port}`, certificate: certificate !== null })
-  if ('error' in done) throw new EgressError(422, done.error)
-  addAuditDetail({ sandbox: done.sandbox })
-  return keysView(w, p)
+  return g
 }
 
-export async function removeServer(req: Request, w: Which, p: Principal): Promise<KeysView> {
-  const entry = entryOf(req)
-  addAuditDetail({ entry })
-  await ask('servers.remove', { ...w, entry })
-  return keysView(w, p)
+/**
+ * POST (a new one) and PUT /keys/:id: {name, sandboxes, kind, …}. Without kind, PUT leaves the secret and what it is for. With
+ * it all of them come again, so that no token goes to an address it was not given for; only GitHub's may stay for another list.
+ */
+export async function setKey(req: Request, p: Principal): Promise<KeysView> {
+  const id = req.method === 'POST' ? null : idOf(req, 2), b = await bodyOf(req)
+  if (typeof b.name !== 'string' || !ENTRY_NAME.test(b.name)) throw new EgressError(400, 'The name is of a-z, 0-9 and -, at most 32: it is part of an address in the sandbox')
+  if (!Array.isArray(b.sandboxes) || b.sandboxes.length > USES_MAX || b.sandboxes.some(s => typeof s !== 'string')) throw new EgressError(400, `sandboxes is a list of your sandboxes' names, at most ${USES_MAX}`)
+  const uses = [...new Set(b.sandboxes as string[])].map((name): Tick => {
+    const w = /^[a-z0-9][a-z0-9_-]{0,127}$/.test(name) ? which(name) : null
+    if (!w || w.owner !== p.sub) throw new EgressError(400, `You have no sandbox named ${name.slice(0, 128)}`)
+    return { name, created: w.created }
+  })
+  const given = id !== null && b.kind === undefined ? null : givenOf(b, id === null)
+  addAuditDetail({
+    key: b.name, sandboxes: counted(uses.map(u => u.name)), new_secret: given !== null && (given.kind !== 'github' || given.token !== null), ...(given ? { kind: given.kind } : {}),
+    ...(given?.kind === 'github' ? { repositories: counted(given.repos.map(r => r.repo)), write: counted(given.repos.filter(r => r.write).map(r => r.repo)) } : {}),
+    ...(given && 'address' in given ? { address: given.address.trim() } : {}),
+  })
+  const done = await ask('keys.set', { owner: p.sub, id, name: b.name, uses, given })
+  if ('error' in done) throw new EgressError(done.error === GONE ? 404 : 422, done.error)
+  return keysView(p)
+}
+
+const nameOf = async (owner: string, id: string) => (await ask('keys.list', { owner })).keys.find(k => k.id === id)?.name
+
+export async function removeKey(req: Request, p: Principal): Promise<KeysView> {
+  const id = idOf(req, 2), name = await nameOf(p.sub, id)
+  if (name) addAuditDetail({ key: name })
+  if (!await ask('keys.remove', { owner: p.sub, id })) throw new EgressError(404, GONE)
+  return keysView(p)
+}
+
+/** PUT /sandboxes/:name/keys/:id {use}: its owner ticks and unticks; an admin takes away only, and the key stays its owner's */
+export async function useKey(req: Request, w: Which, p: Principal): Promise<SandboxKeysView> {
+  const id = idOf(req, 4), { use } = await bodyOf(req)
+  if (typeof use !== 'boolean') throw new EgressError(400, 'use is true or false')
+  if (use && w.owner !== p.sub) throw new EgressError(403, OWNER_ONLY)
+  const name = await nameOf(w.owner, id)
+  if (name) addAuditDetail({ key: name })
+  addAuditDetail({ use })
+  if (!await ask('keys.use', { ...w, id, use })) throw new EgressError(404, GONE)
+  return sandboxKeysView(w, p)
 }
