@@ -23,7 +23,7 @@ await page.waitForFunction(() => document.querySelector('[data-runtimes] option'
 // No name is asked for: Purgatorium gives one. This one gets a stack, so that its create can be watched
 if (await page.locator('[data-new-form] [name=name]').count()) fail('the New dialog has a name field')
 pass('the New dialog asks for no name')
-await page.selectOption('[data-templates]', 'starter')
+await page.selectOption('[data-templates]', 'claude-code')
 const isCreate = r => r.url().endsWith('/sandboxes') && r.request().method() === 'POST'
 // Printed as soon as the answer has it, for the cleanup
 const created = page.waitForResponse(isCreate, { timeout: 300000 }).then(async r => {

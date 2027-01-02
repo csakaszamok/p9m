@@ -19,7 +19,7 @@ describe('the images an arm64 host may need (scripts/check-arm64.mjs)', () => {
     expect(at('docker-compose.yml')).toEqual(expect.arrayContaining([`ghcr.io/csakaszamok/p9m:${pkg.version}`, 'ghcr.io/traefik/traefik:v3.7.23', 'ghcr.io/csakaszamok/registry:3.1.2']))
     expect(at('docker-compose.desktop.yml')).toEqual([expect.stringMatching(/^ghcr\.io\/csakaszamok\/p9m-gvisor:[\d.]+$/)])
     expect(at('runtimes/gvisor.yaml')).toEqual(expect.arrayContaining([expect.stringMatching(/foxglove:[\d.]+-gvisor$/), expect.stringMatching(/\/frps:/), expect.stringMatching(/\/socat:/)]))
-    expect(at('templates/tcp-demo/compose.yaml')).toHaveLength(4)
+    expect(at('docs/examples/tcp-demo/compose.yaml')).toHaveLength(4)
     const services = named.filter(n => n.where.startsWith('services/')).map(n => n.image)
     expect(services).toEqual(expect.arrayContaining([HELPER_IMAGE, RESTIC_IMAGE, EGRESS_IMAGE, CLONE_IMAGE, 'ghcr.io/csakaszamok/p9m-claude-code-ssh:latest']))
   })
@@ -33,7 +33,7 @@ describe('the images an arm64 host may need (scripts/check-arm64.mjs)', () => {
   ])('a constant of services/ named *_IMAGE is read or refused: %s', (value, want) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-arm64-'))
     try {
-      for (const d of ['runtimes', 'templates', 'services/deep']) fs.mkdirSync(path.join(root, d), { recursive: true })
+      for (const d of ['runtimes', 'templates', 'docs/examples', 'services/deep']) fs.mkdirSync(path.join(root, d), { recursive: true })
       fs.writeFileSync(path.join(root, 'runtimes/gvisor.yaml'), '{}')
       fs.writeFileSync(path.join(root, 'services/deep/x.ts'), `export const SOME_IMAGE = ${value}\n`)
       if (want) expect(imagesNamed(root).map(n => n.image)).toEqual(want)
@@ -41,9 +41,16 @@ describe('the images an arm64 host may need (scripts/check-arm64.mjs)', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }) }
   })
 
-  it("know the templates that say they are for amd64 only", () => {
-    const only = named.filter(n => n.amd64Only)
-    expect([...new Set(only.map(n => n.where))]).toEqual(['templates/claude-code-ecc/compose.yaml'])
+  it('know the templates that say they are for amd64 only', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-arm64-'))
+    try {
+      for (const d of ['runtimes', 'templates/one', 'templates/both', 'docs/examples', 'services']) fs.mkdirSync(path.join(root, d), { recursive: true })
+      fs.writeFileSync(path.join(root, 'runtimes/gvisor.yaml'), '{}')
+      for (const t of ['one', 'both']) fs.writeFileSync(path.join(root, `templates/${t}/compose.yaml`), `services: { a: { image: "${t}:1" } }`)
+      fs.writeFileSync(path.join(root, 'templates/one/template.yaml'), 'arch: [amd64]')
+      expect(imagesNamed(root).filter(n => n.amd64Only).map(n => n.image)).toEqual(['one:1'])
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
+    expect(named.filter(n => n.amd64Only)).toEqual([])
   })
 
   it('without an arm64 half and unmarked: named, with every place; marked: not; one that cannot be read is no pass', async () => {

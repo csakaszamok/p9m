@@ -1,0 +1,29 @@
+# Portainer, a web UI for the sandbox's own Docker, at https://<sandbox>-portainer.<domain>. Sign in as admin with the
+# password you give it at the first start, 12 characters or more:
+#   PORTAINER_PASSWORD=… docker compose up -d
+services:
+  portainer:
+    image: portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f
+    container_name: portainer
+    command:
+      - --admin-password-file
+      - /run/secrets/admin_password
+      - -H
+      - unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    secrets:
+      - admin_password
+    ports:
+      - "9000:9000"
+    restart: unless-stopped
+    labels:
+      p9m.subdomain: portainer
+
+volumes:
+  portainer_data:
+
+secrets:
+  admin_password:
+    environment: PORTAINER_PASSWORD

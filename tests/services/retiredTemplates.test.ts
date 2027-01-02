@@ -26,6 +26,14 @@ describe('the retired templates', () => {
     expect(retiredNote('starter')).toBeNull()
   })
 
+  it('whoever asks for one is told what gives the same', () => {
+    expect(retiredRefusal('claude-code-minimal')).toMatch(/was removed: take claude-code instead \(/)
+    for (const name of ['portainer', 'tcp-demo']) {
+      expect(retiredRefusal(name)).toContain(`take empty instead, then start docs/examples/${name} in it (`)
+      expect(fs.existsSync(`docs/examples/${name}/compose.yaml`), name).toBe(true)
+    }
+  })
+
   it.each(['never-was', '../runtimes', 'constructor', '__proto__', ''])('a name that was never one (%j) is none', name => {
     expect(retiredTemplate(name)).toBeUndefined()
     expect(templateForData(name)).toBeUndefined()
@@ -56,7 +64,8 @@ describe('the retired templates', () => {
 
   it('DEFAULT_TEMPLATE with one is said at start, with what to take instead', () => {
     const text = insecureConfigWarnings({ DEFAULT_TEMPLATE: 'dind-standard' }).join()
-    expect(text).toMatch(/WARNING: DEFAULT_TEMPLATE.*dind-standard.*removed.*portainer/)
+    expect(text).toMatch(/WARNING: DEFAULT_TEMPLATE.*dind-standard.*removed.*set it to empty, then/)
+    expect(insecureConfigWarnings({ DEFAULT_TEMPLATE: 'claude-code-ecc' }).join()).toContain('set it to claude-code (or to empty, for no starter stack), then')
     for (const v of [undefined, '', 'empty', 'starter']) expect(insecureConfigWarnings({ DEFAULT_TEMPLATE: v }).join(), v).not.toContain('DEFAULT_TEMPLATE')
   })
 })

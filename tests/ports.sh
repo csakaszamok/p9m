@@ -120,11 +120,12 @@ grep -q 'data-app-protocol="http:"' "$work/page" || fail "the console's page doe
 pass "signed in at $UI"
 
 # ── A sandbox ────────────────────────────────────────────────────────────────
-code=$(token POST /sandboxes -d '{"template":"tcp-demo","idle_timeout":"2h"}')
+code=$(token POST /sandboxes -d '{"template":"empty","idle_timeout":"2h"}')
 cp "$work/body" "$work/made"
 FULL=$(name_of "$(cat "$work/made")") || { FULL=''; unnamed "create ($code)"; fail "POST /sandboxes answered $code: $(said)"; }
 RAW=${FULL#p9m-}
-for _ in $(seq 1 60); do sbx "$FULL" docker info >/dev/null 2>&1 && break; sleep 2; done
+demo_password=$(openssl rand -hex 12)
+start_example "$FULL" tcp-demo "DEMO_PASSWORD=$demo_password" > "$work/up" || fail "docs/examples/tcp-demo does not start in $FULL: $(tail -3 "$work/up")"
 # One more app in it, published on the Hub
 sbx -i "$FULL" sh -c 'mkdir -p /root/seen && cd /root/seen && cat > docker-compose.yml && docker compose up -d' > "$work/up" 2>&1 <<'APP' || fail "the app does not start in $FULL: $(tail -3 "$work/up")"
 services:
@@ -190,10 +191,10 @@ wait_for 60 "ssh to $address" over_ssh
 
 db=$(jq -r '.tcp_addresses[] | select(.port == 5432) | .address' "$work/details")
 [ "${db##*:}" = "$HTTPS" ] || fail "Postgres is given at $db"
-pg=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' templates/tcp-demo/compose.yaml)
+pg=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' docs/examples/tcp-demo/compose.yaml)
 docker pull -q "$pg" >/dev/null || fail "the client's image could not be pulled"
 sql() {
-  docker run --rm --network host --add-host "${db%:*}:127.0.0.1" -e PGPASSWORD="$(jq -r .extras.demo_password "$work/made")" -e PGCONNECT_TIMEOUT=10 "$pg" \
+  docker run --rm --network host --add-host "${db%:*}:127.0.0.1" -e PGPASSWORD="$demo_password" -e PGCONNECT_TIMEOUT=10 "$pg" \
     psql "host=${db%:*} port=${db##*:} sslmode=require user=postgres dbname=postgres" -tAc 'select count(*) from orders' > "$work/why" 2>&1 && [ "$(cat "$work/why")" = 30 ]
 }
 wait_for 60 "psql to $db" sql

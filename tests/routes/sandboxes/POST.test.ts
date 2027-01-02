@@ -279,7 +279,7 @@ describe('POST /sandboxes', () => {
     for (const template of ['dind-standard', 'sysbox-sandbox']) {
       const res = await handler(jsonReq({ template }))
       expect(res.status, template).toBe(400)
-      expect((await res.json()).error).toMatch(new RegExp(`the template ${template} was removed: take portainer instead`))
+      expect((await res.json()).error).toMatch(new RegExp(`the template ${template} was removed: take empty instead`))
     }
     expect(sandboxService.createSandbox).not.toHaveBeenCalled()
   })
@@ -355,7 +355,7 @@ describe('POST /sandboxes', () => {
       for (const body of [{}, { create_inner_stack: false }]) {
         const res = await handler(jsonReq(body))
         expect(res.status).toBe(400)
-        expect((await res.json()).error).toMatch(/DEFAULT_TEMPLATE in .env names dind-standard.*administrator.*portainer/)
+        expect((await res.json()).error).toMatch(/DEFAULT_TEMPLATE in .env names dind-standard.*administrator.*empty/)
       }
       vi.stubEnv('DEFAULT_TEMPLATE', 'never-was')
       expect((await (await handler(jsonReq({}))).json()).error).toBe('Unknown template')

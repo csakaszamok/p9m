@@ -968,7 +968,9 @@ describe('as a new sandbox', () => {
       await asNew()
       expect(shown()).toEqual({ portainer_password: SECRET, portainer_url: 'http://new-portainer.lvh.me' })
       if (process.platform !== 'win32') expect(fs.statSync(path.join(sandboxDir(NEW)!, 'extras.json')).mode & 0o777).toBe(0o640)
-      expect(last()).not.toHaveProperty('message')
+      // Only that its template was removed since
+      expect(last()!.message).toMatch(/^The template it was made from \(portainer\) was removed since/)
+      expect(last()!.message).not.toContain('does not hold the passwords')
     })
     it("not before its data is there", async () => {
       has(JSON.stringify(EXTRAS))

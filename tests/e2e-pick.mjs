@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'node:url'
 
 /** Cannot change how a sandbox runs: documentation, the web UI's pages, unit tests, what only the repository uses */
-const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /^tests\/.*\.test\.ts$/, /^plugins\//, /^sablier-themes\//,
+const NONE = [/^docs\/(?!examples\/)/, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /^tests\/.*\.test\.ts$/, /^plugins\//, /^sablier-themes\//,
   /^error-pages\//, /^\.github\/(?!workflows\/gvisor\.yml$|actions\/(?!release-|kata-stack\/))/, /^\.(git|docker)ignore$/, /^\.gitattributes$/, /^(LICENSE|NOTICE|glama\.json|server\.json|vitest\.config\.ts|tsconfig\.json)$/,
   /^tests\/e2e-pick\.(mjs|d\.mts)$/,
   // The other runtimes' own files, which a server with gVisor does not run. Their code under services/ it loads too:
@@ -54,7 +54,7 @@ export const OWN = [
   // The containers beside a sandbox, made anew from an earlier release's file
   [/^services\/(besideUsers|compose|dockerFilter\/sandboxShape)\.ts$|^services\/egress\/(renew|migration|moveNote|beforeStart|image)\.ts$|^images\/egress\/VERSION$/, 'beside-upgrade.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
-  [/^templates\/(portainer|tcp-demo)\//, 'templates.sh'],
+  [/^docs\/examples\//, 'templates.sh'],
   // The sandboxes' TCP and SSH addresses, which that script goes through
   [/^services\/gateway\/|^services\/tcp(Gateway|Routes)\.ts$/, 'templates.sh'],
   // An old docker-compose.yml (no p9m-executor, or no p9m-login) is refused, and so is another version's data

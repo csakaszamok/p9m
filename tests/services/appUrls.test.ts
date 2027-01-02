@@ -97,11 +97,11 @@ describe('appHostsOffline', () => {
   })
 })
 
-describe('appHostsFromCompose with the built-in templates', () => {
-  const hosts = (template: string) => appHostsFromCompose(yaml.dump(yaml.load(fs.readFileSync(path.join(process.cwd(), `templates/${template}/compose.yaml`), 'utf8'))).replace(/\$\{[a-z_]+\}/g, 'x'), ctx)
-  it('gives the starter and portainer stacks their links (published on all interfaces)', () => {
-    expect(hosts('starter')).toEqual(['shop-inner-http-echo-port5678.lvh.me'])
-    expect(hosts('portainer')).toEqual(['shop-portainer.lvh.me', 'shop-inner-http-echo-port5678.lvh.me'])
+describe('appHostsFromCompose with the starter template and an example', () => {
+  const hosts = (stack: string) => appHostsFromCompose(yaml.dump(yaml.load(fs.readFileSync(path.join(process.cwd(), `${stack}/compose.yaml`), 'utf8'))).replace(/\$\{[a-z_]+\}/g, 'x'), ctx)
+  it('gives their stacks their links (published on all interfaces)', () => {
+    expect(hosts('templates/starter')).toEqual(['shop-inner-http-echo-port5678.lvh.me'])
+    expect(hosts('docs/examples/portainer')).toEqual(['shop-portainer.lvh.me'])
   })
 })
 

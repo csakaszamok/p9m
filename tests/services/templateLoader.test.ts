@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { loadTemplate, listTemplates, loadTemplateText } from '../../services/templateLoader'
+import yaml from 'js-yaml'
+import { loadTemplate, listTemplates, loadTemplateText, offeredTemplates } from '../../services/templateLoader'
 
 const TEMPLATES_DIR = path.join(process.cwd(), 'templates')
 type Service = { ports?: string[]; environment?: Record<string, string>; command?: string[]; labels?: Record<string, string> }
@@ -15,13 +16,6 @@ describe('loadTemplate', () => {
     expect(t.description).toMatch(/hello app/)
     expect(Object.keys(servicesOf('starter'))).toEqual(['http-echo'])
     expect(t.before_script).toBeUndefined()
-  })
-
-  it('loads portainer: the starter with Portainer and its password', () => {
-    const t = loadTemplate('portainer', TEMPLATES_DIR)
-    expect(t.description).toMatch(/Portainer/)
-    expect(Object.keys(servicesOf('portainer'))).toEqual(['portainer', 'http-echo'])
-    expect(t.before_script).toContain('portainer_password')
   })
 
   it('refuses unknown names, the old single-file names, and anything that is not a plain name', () => {
@@ -78,7 +72,12 @@ describe('a template directory without or with an empty template.yaml', () => {
 
 describe('listTemplates', () => {
   it('returns the built-in templates', () => {
-    expect(listTemplates(TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'claude-code-ecc', 'claude-code-minimal', 'empty', 'portainer', 'starter', 'tcp-demo', 'workspace'])
+    expect(listTemplates(TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'empty', 'starter', 'workspace'])
+  })
+  it('offers the empty one and Claude Code; starter only on a server that has it as its default, workspace never', () => {
+    expect(offeredTemplates('empty', TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'empty'])
+    expect(offeredTemplates('starter', TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'empty', 'starter'])
+    expect(offeredTemplates('workspace', TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'empty'])
   })
 })
 
@@ -93,58 +92,50 @@ describe('empty', () => {
 
 describe('loadTemplateText', () => {
   it('gives compose.yaml as written, comments and ${…} included', () => {
-    const text = loadTemplateText('tcp-demo', TEMPLATES_DIR)
-    expect(text).toMatch(/^# Published on all interfaces/)
-    expect(text).toContain('${demo_password}')
+    const text = loadTemplateText('claude-code', TEMPLATES_DIR)
+    expect(text).toMatch(/^# Claude Code in the sandbox/)
+    expect(text).toContain('${name}')
   })
   it('refuses unknown names like loadTemplate', () => {
     expect(() => loadTemplateText('../runtimes', TEMPLATES_DIR)).toThrow('Template not found: ../runtimes')
   })
 })
 
-describe('starter and portainer stacks', () => {
-  // Published on 127.0.0.1 only: the tunnel still serves them (frpc connects to the
-  // container's own IP), but other sandboxes cannot reach them on traefik-net.
-  // 127.0.0.1 would make them private (no link): spec 2026-10-02-private-ports
-  it('publishes its ports on all interfaces, so each gets a link', () => {
+describe('the stack of starter', () => {
+  // 127.0.0.1 would make it private (no link): spec 2026-10-02-private-ports
+  it('publishes its port on all interfaces, so it gets a link', () => {
     expect(Object.values(servicesOf('starter')).flatMap(s => s.ports ?? [])).toEqual(['5678:5678'])
-    expect(Object.values(servicesOf('portainer')).flatMap(s => s.ports ?? [])).toEqual(['9000:9000', '5678:5678'])
-  })
-
-  // Without -H the "local" environment only appears after "Get started" in the UI,
-  // so an agent using the Portainer API would find no endpoint.
-  it("runs Portainer on the sandbox's Docker socket from the start", () => {
-    expect(servicesOf('portainer').portainer.command).toEqual(expect.arrayContaining(['-H', 'unix:///var/run/docker.sock']))
   })
 })
 
-describe('tcp-demo', () => {
-  const services = servicesOf('tcp-demo')
+// What a user starts in an empty sandbox with docker compose
+describe('the examples in docs/examples', () => {
+  const example = (name: string) => yaml.load(fs.readFileSync(`docs/examples/${name}/compose.yaml`, 'utf8')) as { services: Record<string, Service>; secrets?: unknown }
 
-  it('publishes everything on all interfaces (links and TCP addresses), pgweb too', () => {
-    expect(services.db.ports).toEqual(['5432:5432'])
-    expect(services.redis.ports).toEqual(['6379:6379'])
-    expect(services.ssh.ports).toEqual(['2222:2222'])
-    expect(services.pgweb.ports).toEqual(['8081:8081'])
-    expect(Object.fromEntries(Object.entries(services).map(([k, s]) => [k, s.labels?.['p9m.subdomain']])))
-      .toEqual({ db: 'db', redis: 'redis', ssh: 'ssh', pgweb: 'pgweb' })
+  // Without -H the "local" environment only appears after "Get started" in the UI,
+  // so an agent using the Portainer API would find no endpoint.
+  it("Portainer: on the sandbox's Docker socket from the start, its password the user's, a link of its own", () => {
+    const { services: { portainer }, secrets } = example('portainer')
+    expect(portainer.command).toEqual(['--admin-password-file', '/run/secrets/admin_password', '-H', 'unix:///var/run/docker.sock'])
+    expect(secrets).toEqual({ admin_password: { environment: 'PORTAINER_PASSWORD' } })
+    expect([portainer.ports, portainer.labels?.['p9m.subdomain']]).toEqual([['9000:9000'], 'portainer'])
   })
 
-  it('passes the demo password only through *PASSWORD* variables, so Starter stack… masks it', () => {
-    const text = JSON.stringify(services)
-    const occurrences = text.split('${demo_password}').length - 1
-    const inPasswordVars = Object.values(services).flatMap(s => Object.entries(s.environment ?? {}))
-      .filter(([k, v]) => /password/i.test(k) && v === '${demo_password}').length
-    expect(occurrences).toBeGreaterThan(0)
-    expect(inPasswordVars).toBe(occurrences)
-  })
-
-  it('names the login of Postgres and SSH for the Connect… recipes', () => {
-    expect(services.db.labels?.['p9m.connect.user']).toBe('postgres')
-    expect(services.ssh.labels?.['p9m.connect.user']).toBe('demo')
-  })
-
-  it('makes a demo password in before_script', () => {
-    expect(loadTemplate('tcp-demo', TEMPLATES_DIR).before_script).toContain('demo_password')
+  describe('tcp-demo', () => {
+    const { services } = example('tcp-demo')
+    it('publishes everything on all interfaces (links and TCP addresses), pgweb too', () => {
+      expect(Object.fromEntries(Object.entries(services).map(([k, s]) => [k, [s.ports, s.labels?.['p9m.subdomain'], s.labels?.['p9m.tcp']]]))).toEqual({
+        db: [['5432:5432'], 'db', 'true'], redis: [['6379:6379'], 'redis', 'true'], ssh: [['2222:2222'], 'ssh', 'true'], pgweb: [['8081:8081'], 'pgweb', undefined],
+      })
+    })
+    it('has no password of its own: nothing starts without the user\'s', () => {
+      const passwords = Object.values(services).flatMap(s => Object.entries(s.environment ?? {})).filter(([k]) => /password/i.test(k) && k !== 'PASSWORD_ACCESS')
+      expect(passwords).toHaveLength(5)
+      for (const [k, v] of passwords) expect(v, k).toMatch(/^\$\{DEMO_PASSWORD:\?/)
+    })
+    it('names the login of Postgres and SSH for the Connect… recipes', () => {
+      expect(services.db.labels?.['p9m.connect.user']).toBe('postgres')
+      expect(services.ssh.labels?.['p9m.connect.user']).toBe('demo')
+    })
   })
 })

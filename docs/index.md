@@ -37,7 +37,7 @@ Teams where people need to spin up arbitrary Docker workloads without touching s
 
 - **Its own Docker daemon** (Docker-in-Docker; see [Security](security.md) for what that does and does not isolate)
 - **Access for agents and people** — the `docker` command line straight to the sandbox's daemon, SSH, a browser terminal, an [MCP server](mcp.md); a token limited to the sandbox is enough for an agent to deploy, build and update ([agent guide](agent-guide.md))
-- **Portainer UI** if you want one — the `portainer` template adds it, with generated credentials
+- **Portainer UI** if you want one — [one compose file](runtimes-templates.md#portainer-in-a-sandbox) adds it
 - **FRP tunnel** — public URLs for services running inside the sandbox
 - **Sleeps when idle** — after `idle_timeout` without HTTP traffic the sandbox is stopped; the next request wakes it ([Sablier](https://github.com/sablierapp/sablier))
 - **Nothing is ever destroyed automatically** — an explicit delete archives the sandbox (config + data) instead of discarding it

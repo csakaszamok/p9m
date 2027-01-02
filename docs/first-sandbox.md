@@ -23,4 +23,4 @@ Purgatorium names the sandbox: take its name from the answer. A request with a `
 
 Sign in at `http://p9m.<HOST_DOMAIN>` to create sandboxes in the browser or mint a personal access token for your agents.
 
-With `"template": "portainer"` the sandbox also gets Portainer, and `extras` has its `portainer_url` and `portainer_password`.
+With `"template": "claude-code"` the sandbox also gets Claude Code, in a container named `claude`.

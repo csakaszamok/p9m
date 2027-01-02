@@ -33,12 +33,10 @@ updates:
   # The templates' images, each pinned by its digest (tests/templates.test.ts). Without templates/empty: its file is empty
   - package-ecosystem: docker-compose
     directories:
+      - /docs/examples/portainer
+      - /docs/examples/tcp-demo
       - /templates/claude-code
-      - /templates/claude-code-ecc
-      - /templates/claude-code-minimal
-      - /templates/portainer
       - /templates/starter
-      - /templates/tcp-demo
       - /templates/workspace
     target-branch: release/0.29
     schedule: { interval: weekly }

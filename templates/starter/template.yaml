@@ -1,1 +1,3 @@
-description: "A hello app: deploy yours with docker, SSH or an agent (the portainer template adds a web UI)"
+description: "A hello app, for Purgatorium's own tests and for trying out a server"
+# Not in the list and the form; a create that names it works
+hidden: true

@@ -1,4 +1,4 @@
-# Claude Code with the Docker CLI, for a sandbox's own Docker: the claude-code-minimal template.
+# Claude Code with the Docker CLI, for a sandbox's own Docker: the claude-code template.
 # A slim cousin of Docker Sandboxes' docker/sandbox-templates:claude-code (same user, home and sudo), without
 # the toolchains: the agent builds and runs apps in containers, so it needs little more than claude, docker and git.
 FROM ghcr.io/csakaszamok/docker:29-cli AS docker

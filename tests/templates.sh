@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The demo templates with images of other projects, pinned by their digest: a sandbox made from each starts, and what it
-# shows works as docs/networking.md says.
-#   portainer: Portainer's page and the hello app answer at their addresses; the generated admin password signs in, and
-#              Portainer sees the sandbox's containers
-#   tcp-demo:  Postgres, Redis and SSH answer at their TLS TCP addresses with the demo password; a row put in with psql
+# The examples in docs/examples, with images of other projects pinned by their digest: each starts in an empty sandbox with
+# docker compose, and what it shows works as the docs say.
+#   portainer: Portainer's page answers at its address; the password given signs in, and Portainer sees the sandbox's
+#              containers
+#   tcp-demo:  Postgres, Redis and SSH answer at their TLS TCP addresses with the password given; a row put in with psql
 #              shows up in pgweb; an open SSH session outlives a restart of the web
 # Against a running stack (gvisor.yml starts one; locally: docker compose up -d), with APPS_ACCESS_DEFAULT=public.
-# Usage: P9M_TOKEN=… [TEMPLATES="portainer tcp-demo"] [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/templates.sh
+# Usage: P9M_TOKEN=… [EXAMPLES="portainer tcp-demo"] [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/templates.sh
 set -euo pipefail
 # sbx: a command in a sandbox, also in one that is a VM (qemu)
 . "$(dirname "$0")/sandbox-exec.sh"
@@ -24,17 +24,18 @@ api() { curl -sf -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: applica
 remove() { [ -z "$FULL" ] || api -m 300 -X DELETE "$API/sandboxes/$FULL" >/dev/null 2>&1 || true; FULL=''; }
 trap 'remove; rm -rf "$TMP"' EXIT
 
-# create TEMPLATE: a sandbox with its starter stack; sets RAW and FULL, the answer in $TMP/made
+# create EXAMPLE VARIABLE=VALUE: an empty sandbox with the example started in it; sets RAW and FULL
 create() {
-  local code
+  local code up
   FULL='' RAW=''
   code=$(curl -s -m 600 -o "$TMP/made" -w '%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"template\":\"$1\"}" "$API/sandboxes" || true)
+    -d '{"template":"empty"}'  "$API/sandboxes" || true)
   case "$code" in 201|4*) ;; *) unnamed "$1: create ($code)";; esac
   [ "$code" = 201 ] || fail "$1: create answered $code: $(head -c 1000 "$TMP/made")"
   FULL=$(name_of "$(cat "$TMP/made")") || { unnamed "$1: create"; fail "$1: create gave no name"; }
   RAW=${FULL#p9m-}
-  pass "$1: created $FULL"
+  up=$(start_example "$FULL" "$1" "$2") || fail "$1: it does not start: $(tail -5 <<<"$up")"
+  pass "$1: started in $FULL"
 }
 # app LABEL PATH [curl args]: an app of the sandbox, through Traefik
 app() { local h=$1 p=$2; shift 2; curl -sk --noproxy '*' -m 10 -H "Host: $h.$DOMAIN" "$@" "$APP$p"; }
@@ -47,7 +48,7 @@ until_ok() {
   done
   echo "$out"; return 1
 }
-# up TEMPLATE COUNT: all its containers run, and none was restarted
+# up EXAMPLE COUNT: all its containers run, and none was restarted
 up() {
   local n r
   n=$(sbx "$FULL" docker ps -q | grep -c . || true)
@@ -57,34 +58,30 @@ up() {
 
 portainer() {
   local pw jwt id
-  create portainer
+  pw=$(openssl rand -hex 12)
+  create portainer "PORTAINER_PASSWORD=$pw"
   page() { app "$RAW-portainer" / | grep -i '<title>Portainer'; }
   until_ok 40 page >/dev/null && pass "portainer: its page answers at $RAW-portainer.$DOMAIN" || fail "portainer: its page never answered: $(app "$RAW-portainer" / -i | head -c 600)"
-  hello() { app "$RAW-inner-http-echo-port5678" / | grep "hello"; }
-  until_ok 20 hello >/dev/null && pass "portainer: the hello app answers" || fail "portainer: the hello app never answered"
-  pw=$(jq -r '.extras.portainer_password // empty' "$TMP/made")
-  [ -n "$pw" ] || fail "portainer: no portainer_password in the create's answer"
   jwt=$(app "$RAW-portainer" /api/auth -H 'Content-Type: application/json' -d "$(jq -nc --arg p "$pw" '{username: "admin", password: $p}')" | jq -r '.jwt // empty' || true)
-  [ -n "$jwt" ] && pass "portainer: the generated password signs in" || fail "portainer: the generated password does not sign in"
+  [ -n "$jwt" ] && pass "portainer: the password given signs in" || fail "portainer: the password given does not sign in"
   id=$(app "$RAW-portainer" /api/endpoints -H "Authorization: Bearer $jwt" | jq -r '.[0].Id // empty' || true)
   [ -n "$id" ] || fail "portainer: it has no Docker environment"
   app "$RAW-portainer" "/api/endpoints/$id/docker/containers/json" -H "Authorization: Bearer $jwt" > "$TMP/containers" || true
-  jq -e 'any(.[]; .Names[0] == "/http-echo")' "$TMP/containers" >/dev/null 2>&1 && pass "portainer: it lists the sandbox's containers" || fail "portainer: its list of containers: $(head -c 600 "$TMP/containers")"
+  jq -e 'any(.[]; .Names[0] == "/portainer")' "$TMP/containers" >/dev/null 2>&1 && pass "portainer: it lists the sandbox's containers" || fail "portainer: its list of containers: $(head -c 600 "$TMP/containers")"
   # What its home page goes by: the environment is up, and it could read the Docker's state
   snapshot() { app "$RAW-portainer" "/api/endpoints/$id" -H "Authorization: Bearer $jwt" | jq -ce '{Status, version: .Snapshots[0].DockerVersion} | select(.Status == 1 and .version != null)'; }
   until_ok 10 snapshot > "$TMP/snapshot" && pass "portainer: its environment is up: $(cat "$TMP/snapshot")" || fail "portainer: its environment is not up: $(app "$RAW-portainer" "/api/endpoints/$id" -H "Authorization: Bearer $jwt" | jq -c '{Status, Snapshots}' | head -c 600)"
-  up portainer 2
+  up portainer 1
 }
 
 tcp_demo() {
   local pw pg redis mark item
-  # The clients, from the template's own images
-  pg=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' templates/tcp-demo/compose.yaml)
-  redis=$(sed -n 's/^ *image: \(redis:.*\)$/\1/p' templates/tcp-demo/compose.yaml)
+  # The clients, from the example's own images
+  pg=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' docs/examples/tcp-demo/compose.yaml)
+  redis=$(sed -n 's/^ *image: \(redis:.*\)$/\1/p' docs/examples/tcp-demo/compose.yaml)
   docker pull -q "$pg" >/dev/null && docker pull -q "$redis" >/dev/null || fail "tcp-demo: the clients' images could not be pulled"
-  create tcp-demo
-  pw=$(jq -r '.extras.demo_password // empty' "$TMP/made")
-  [ -n "$pw" ] || fail "tcp-demo: no demo_password in the create's answer"
+  pw=$(openssl rand -hex 12)
+  create tcp-demo "DEMO_PASSWORD=$pw"
   addresses() { api "$API/sandboxes/$FULL" | jq -r '.tcp_addresses[]? | "\(.address) \(.user // "")"' > "$TMP/tcp"
     for a in "db-tcp.$DOMAIN:443 postgres" "redis-tcp.$DOMAIN:443 " "ssh-tcp.$DOMAIN:443 demo"; do grep -qxF "$RAW-$a" "$TMP/tcp" || { cat "$TMP/tcp"; return 1; }; done; }
   until_ok 20 addresses >/dev/null && pass "tcp-demo: its details name the three TCP addresses, with their users" || fail "tcp-demo: the TCP addresses in its details: $(cat "$TMP/tcp")"
@@ -129,11 +126,11 @@ tcp_demo() {
   up tcp-demo 4
 }
 
-for t in ${TEMPLATES:-portainer tcp-demo}; do
+for t in ${EXAMPLES:-portainer tcp-demo}; do
   case $t in
     portainer) portainer ;;
     tcp-demo) tcp_demo ;;
-    *) FULL='' fail "no check for the template $t" ;;
+    *) FULL='' fail "no check for the example $t" ;;
   esac
   remove
 done

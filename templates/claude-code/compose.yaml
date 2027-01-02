@@ -1,16 +1,15 @@
-# Claude Code in the sandbox: open the sandbox's terminal in the "claude" container and run `claude`.
+# Claude Code in the sandbox (ghcr.io/csakaszamok/p9m-claude-code-minimal, images/claude-code-minimal): open the sandbox's terminal in the "claude" container and run `claude`.
 # It drives the sandbox's own Docker (docker compose, ports published on all interfaces get an address).
 # The home directory is a volume: the sign-in and /home/agent/workspace survive a restart and sleep.
 services:
   claude:
-    image: docker/sandbox-templates:claude-code-0.10.0@sha256:30ec2b1bb76e3993aff912c553a5c249ad95b595249a32fde7158eafb71bda25
+    image: ghcr.io/csakaszamok/p9m-claude-code-minimal:latest
     container_name: claude
     labels:
       # What runs in the terminal goes on when its tab is closed, and the next one comes back to it
       p9m.terminal: tmux
-    # The image's docker group, to the socket's group (passwordless sudo in the image); tmux, which the image lacks, in
-    # the background (without it the terminal is an ordinary one); then stay up for the terminal
-    entrypoint: ["bash", "-c", "g=$$(stat -c %g /var/run/docker.sock); [ \"$$(getent group docker | cut -d: -f3)\" = \"$$g\" ] || sudo groupmod -o -g \"$$g\" docker; command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux; } >/dev/null 2>&1 & exec sleep infinity"]
+    # The image's docker group, to the socket's group (passwordless sudo in the image); then stay up for the terminal
+    entrypoint: ["bash", "-c", "g=$$(stat -c %g /var/run/docker.sock); [ \"$$(getent group docker | cut -d: -f3)\" = \"$$g\" ] || sudo groupmod -o -g \"$$g\" docker; exec sleep infinity"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - home:/home/agent

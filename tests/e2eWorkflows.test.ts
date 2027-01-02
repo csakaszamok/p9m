@@ -381,8 +381,8 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of ['services/executor/select.ts', 'services/executor/required.ts', 'services/dockerFilter/check.cjs']) expect(runs(f), f).toContain('gvisor.yml old-compose.sh')
     expect(runs('tests/deep-sleep.sh')).toEqual(['gvisor.yml deep-sleep.sh', 'gvisor.yml egress.sh'])
   })
-  it('the demo templates with images of other projects: a sandbox made from each', () => {
-    for (const f of ['templates/portainer/compose.yaml', 'templates/tcp-demo/compose.yaml', 'tests/templates.sh']) {
+  it('the examples with images of other projects: each started in a sandbox', () => {
+    for (const f of ['docs/examples/portainer/compose.yaml', 'docs/examples/tcp-demo/compose.yaml', 'tests/templates.sh']) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toEqual(['gvisor.yml egress.sh', 'gvisor.yml templates.sh'])
     }

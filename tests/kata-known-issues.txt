@@ -11,7 +11,3 @@
 # Kata runtime-rs: a start fails on a shim-monitor.sock an earlier VM of the container left (on 4.3.1, which has the fix
 # for one cause); Purgatorium recreates the containers, so the sandbox starts. About once in 100-150 starts.
 soak.start-recreated https://github.com/kata-containers/kata-containers/issues/14014
-
-# Kata: the tcp-demo template does not come up (an image layer's extract fails with EPERM in the guest), with the
-# firewall off as well.
-egress.kata-template-tcp-demo https://github.com/csakaszamok/p9m/issues/156
