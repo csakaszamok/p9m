@@ -1775,3 +1775,21 @@ describe("a sandbox's title", () => {
     expect([P.newSandboxBody({ title: ' Shop ' }, true, {}), P.newSandboxBody({ title: '  ' }, true, {})]).toEqual([{ create_inner_stack: true, stack_in_background: true, title: 'Shop' }, { create_inner_stack: true, stack_in_background: true }])
   })
 })
+
+describe('what the template brings comes after the create', () => {
+  const since = '2026-10-04T14:58:30.000Z'
+  const html = (starter_stack: object | undefined, status = 'running') => P.renderPanel({ name: 'p9m-a', template: 'claude-code', status, starter_stack, tunnel_urls: [], apps: [] }, ctx)
+  it('says so with a stopwatch while it is on its way, and nothing once it is there', () => {
+    expect(html({ since, for_s: 90 })).toMatch(/The sandbox is ready\. What the template claude-code brings is still being downloaded[^<]*<span data-since="\d+">1:30</)
+    expect(html(undefined)).not.toContain('What the template')
+  })
+  it('asleep meanwhile: it goes on at the wake; failed: why, as text', () => {
+    expect(html({ since, for_s: 90 }, 'exited')).toContain('it goes on when the sandbox wakes')
+    expect(html({ since, for_s: 90, error: 'no <b>space</b>' })).toContain('did not start: no &lt;b&gt;space&lt;/b&gt;')
+  })
+  it('the passing time alone does not draw the page anew', () => {
+    const s = (for_s: number, error?: string) => ({ name: 'p9m-a', starter_stack: { since, for_s, began: for_s, error } })
+    expect(P.panelKey(s(90))).toBe(P.panelKey(s(95)))
+    expect(P.panelKey(s(90))).not.toBe(P.panelKey(s(90, 'x')))
+  })
+})
