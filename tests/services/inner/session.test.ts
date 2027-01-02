@@ -44,7 +44,8 @@ describe.skipIf(!hasTmux)('with a real tmux', { timeout: 30_000 }, () => {
   it('goes on after its tab is closed, and the next one comes back to it, with the lines from before', async () => {
     open('one')
     await vi.waitFor(() => expect(inner('list-clients')).toMatch(/p9m/), 8000)
-    browser('send-keys', '-t', 'one:', 'for i in $(seq 60); do echo line-$i; done; sleep 2; echo went-$((40+2))', 'Enter')
+    // Not all at once: of a burst tmux sends a slow terminal only the last screen (the lines stay in tmux)
+    browser('send-keys', '-t', 'one:', 'for i in $(seq 60); do echo line-$i; sleep 0.02; done; sleep 2; echo went-$((40+2))', 'Enter')
     await vi.waitFor(() => expect(all('one')).toMatch(/line-60\n/), 8000)
     // The browser's own scrolling has what went off the screen
     expect(all('one')).toMatch(/line-5\n/)
