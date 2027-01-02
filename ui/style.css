@@ -181,6 +181,15 @@ body:not([data-mode="simple"]) .simple-only { display: none !important }
 .key-kinds, .key-sandboxes { border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; display: grid; gap: 8px }
 .key-sandboxes { max-height: 180px; overflow: auto }
 [data-key-dialog] .keys-form { max-width: none }
+a.button-like { text-decoration: none }
+/* On a phone each key is stacked: its name and what it is for, the sandboxes, when it was used, the two actions */
+@media (max-width: 720px) {
+  .keys-grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+  .keys-grid tr, .keys-grid td { display: block }
+  table.grid.keys-grid td { border: 0; padding: 2px 10px }
+  .keys-grid td[data-label]::before { content: attr(data-label) ': '; color: var(--muted) }
+  .keys-grid tr { border-bottom: 1px solid var(--line-3); padding: 8px 0 }
+}
 .keys-setup { white-space: pre-wrap; overflow-wrap: anywhere }
 .mount-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px }
 .mount-form input[name=host], .mount-form input[name=target] { flex: 1 1 160px; min-width: 0 }

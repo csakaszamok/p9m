@@ -44,8 +44,8 @@
     return keys.map(k => `<tr data-key="${esc(k.id)}">
       <td><b>${esc(k.name)}</b></td>
       <td>${esc(kindLabel(k.kind))}<br><small class="muted">${forWhat(k)}</small></td>
-      <td>${k.sandboxes.length ? k.sandboxes.map(n => esc(short(n))).join(', ') : '<span class="muted">none</span>'}</td>
-      <td>${k.last_used ? esc(when(k.last_used)) : '<span class="muted">not yet</span>'}</td>
+      <td data-label="Sandboxes">${k.sandboxes.length ? k.sandboxes.map(n => esc(short(n))).join(', ') : '<span class="muted">none</span>'}</td>
+      <td data-label="Last used">${k.last_used ? esc(when(k.last_used)) : '<span class="muted">not yet</span>'}</td>
       <td class="row-actions"><button type="button" class="link" data-key-change="${esc(k.id)}" aria-label="Change ${esc(k.name)}">Change</button> <button type="button" class="link" data-key-delete="${esc(k.id)}" aria-label="Delete ${esc(k.name)}">Delete</button></td></tr>`).join('')
       || '<tr><td class="muted" colspan="5">No key yet.</td></tr>'
   }
