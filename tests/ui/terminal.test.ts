@@ -36,8 +36,11 @@ function run({ selected = '', platform = 'Win32', copies = true } = {}) {
       addEventListener: listen('document'),
     }, navigator: { platform }, location: { protocol: 'https:', host: 'a' }, URLSearchParams, WebSocket, Terminal,
     FitAddon: { FitAddon: class { fit() {} } }, addEventListener: listen('window'),
+    // ui/scrollback.js
+    countOutput: () => {}, forgetLines: () => {},
     atob, TextDecoder, Uint8Array, setTimeout: (f: () => void) => { f(); return 0 }, clearTimeout: () => {},
   })
+  on['window DOMContentLoaded']({})
   let prevented = 0
   const press = (key: Partial<Key>) => onKey({ type: 'keydown', keyCode: 67, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => { prevented++ }, ...key })
   /** The mouse pressed on the terminal and let go somewhere, with text selected in between */
